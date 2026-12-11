@@ -1,6 +1,8 @@
 /* Pin windows and their session. Collapse geometry, the recycle queue and
  * restore order follow SETUNA2 (Copyright (c) 2019 tylearymf, MIT). */
 #include "pin.h"
+#include "image_edit.h"
+#include "ov_layout.inc"
 #include "image.h"
 #include "lang.h"
 #include "ocr.h"
@@ -17,9 +19,10 @@
 
 #define TIMER_LABEL 1
 #define TIMER_REST 2 /* the wheel has stopped zooming */
+#define TIMER_FRAME 3 /* release the paint buffer when idle */
 #define TIMER_PIN_SESSION 5 /* on the daemon window */
 #define WM_APP_OUTLINE (WM_APP + 7)
-enum { CM_OCR = PK_COUNT + 1, CM_RESET, CM_TOP_ALL, CM_TOP, CM_CLOSE_ALL, CM_SETTINGS, CM_UNDO, CM_TRASH_CLEAR,
+enum { CM_OCR = PK_COUNT + 1, CM_RESET, CM_TOP_ALL, CM_TOP, CM_CLOSE_ALL, CM_SETTINGS, CM_UNDO, CM_TRASH_CLEAR, CM_EDIT,
        CM_PIN_FIRST = 1000 };
 enum { COMPACT_SIZE = 50 };
 
@@ -51,6 +54,8 @@ static struct {
     PinPrefs prefs;
     KeyBinding list_key, undo_key;
     bool text, started, dirty, cache_failed;
+    Img frame;
+    HWND frame_owner;
     bool top_all; /* the setting: every pin above other windows */
 } P;
 
@@ -182,7 +187,7 @@ static void set_zoom(Pin *p, float z, POINT anchor)
     SIZE size = pin_size(p);
     int nw = size.cx, nh = size.cy;
     int nx = anchor.x - (int)lroundf(fx * (float)nw), ny = anchor.y - (int)lroundf(fy * (float)nh);
-    SetWindowPos(p->hwnd, NULL, nx, ny, nw, nh, SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos(p->hwnd, NULL, nx, ny, nw, nh, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
     if (nw != wr.right - wr.left || nh != wr.bottom - wr.top) {
         p->rough = nw < p->img.w && SetTimer(p->hwnd, TIMER_REST, 120, NULL);
         InvalidateRect(p->hwnd, NULL, FALSE);
@@ -246,8 +251,9 @@ static void pin_save(Pin *p)
     /* The dialog runs a nested message loop in which this pin may be closed: while a save
      * is under way, WM_NCDESTROY leaves the picture and the Pin to it. */
     WCHAR path[MAX_PATH * 2];
+    POINT center = pin_center(p);
     p->saving++;
-    bool named = save_dialog(path, COUNTOF(path));
+    bool named = save_dialog(path, COUNTOF(path), center.x, center.y);
     bool ok = named && image_save(path, p->img.px, p->img.w, p->img.w, p->img.h);
     p->saving--;
     if (!p->hwnd) {
@@ -299,6 +305,51 @@ static void pin_replace(Pin *p, Img *image, int x, int y)
     SIZE size = pin_size(p);
     SetWindowPos(p->hwnd, NULL, x, y, size.cx, size.cy, SWP_NOZORDER | SWP_NOACTIVATE);
     InvalidateRect(p->hwnd, NULL, FALSE);
+    pin_dirty();
+}
+
+static bool pin_can_edit(Pin *p)
+{
+    return !p->recycled && !p->saving && !p->drag && !p->compact && !p->cropping && !ov_active();
+}
+
+static void pin_edit(Pin *p)
+{
+    if (pin_can_edit(p) && !image_edit_begin(p->img.px, p->img.w, p->img.h, p->hwnd,
+                                           MonitorFromWindow(p->hwnd, MONITOR_DEFAULTTONEAREST)))
+        MessageBeep(MB_ICONWARNING);
+}
+
+bool pin_replace_image(HWND window, Img *img)
+{
+    for (Pin *p = P.list; p; p = p->next) {
+        if (p->hwnd != window || p->saving || p->img.w != img->w || p->img.h != img->h)
+            continue;
+        RECT place;
+        if (!GetWindowRect(window, &place))
+            return false;
+        pin_replace(p, img, place.left, place.top);
+        return true;
+    }
+    return false;
+}
+
+bool pin_bounds(HWND window, RECT *bounds)
+{
+    for (Pin *p = P.list; p; p = p->next)
+        if (p->hwnd == window)
+            return GetWindowRect(window, bounds) != 0;
+    return false;
+}
+
+void pin_restore(HWND window, HWND behind, int dx, int dy)
+{
+    RECT place;
+    if (!pin_bounds(window, &place))
+        return;
+    SetWindowPos(window, behind, place.left + dx, place.top + dy, 0, 0,
+                 SWP_NOSIZE | SWP_NOACTIVATE | (behind ? 0 : SWP_NOZORDER));
+    ShowWindow(window, SW_SHOWNOACTIVATE);
     pin_dirty();
 }
 
@@ -539,7 +590,7 @@ static void pin_activate(Pin *p)
     pin_dirty();
 }
 
-static void pin_restore(Pin *p)
+static void pin_restore_from_trash(Pin *p)
 {
     Pin **link = &P.trash;
     while (*link != p)
@@ -556,7 +607,7 @@ static void pin_restore(Pin *p)
 void pin_restore_last(void)
 {
     if (P.trash)
-        pin_restore(P.trash);
+        pin_restore_from_trash(P.trash);
 }
 
 PinMenus pin_menus_add(HMENU parent)
@@ -602,7 +653,7 @@ bool pin_menus_run(PinMenus menus, UINT cmd)
             if (p->id != item.dwItemData)
                 continue;
             if (trash)
-                pin_restore(p);
+                pin_restore_from_trash(p);
             else
                 pin_activate(p);
             break;
@@ -661,6 +712,7 @@ static void pin_menu(Pin *p, POINT at)
     }
     for (int i = PK_COPY; i <= PK_PASTE; i++)
         pin_command_item(m, p, i);
+    AppendMenuW(m, MF_STRING | (pin_can_edit(p) ? 0 : MF_GRAYED), CM_EDIT, T(PM_EDIT));
     if (ocr_there)
         AppendMenuW(m, MF_STRING, CM_OCR, T(PM_OCR));
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
@@ -706,9 +758,10 @@ static void pin_menu(Pin *p, POINT at)
         set_zoom(p, 1.f, (POINT){r.left, r.top});
         break;
     }
+    case CM_EDIT: pin_edit(p); break;
     case CM_TOP_ALL:
-        pin_top_all(!P.top_all);
-        config_set_pin_top(P.top_all);
+        if (!pin_default_top_set(!P.top_all))
+            MessageBeep(MB_ICONWARNING);
         break;
     case CM_TOP:
         p->top = !p->top;
@@ -716,7 +769,7 @@ static void pin_menu(Pin *p, POINT at)
         pin_dirty();
         break;
     case CM_CLOSE_ALL: pin_close_all(); break;
-    case CM_SETTINGS: settings_open(L"pins"); break;
+    case CM_SETTINGS: settings_open(L"pin"); break;
     }
 }
 
@@ -756,58 +809,63 @@ static void paint_outline(Pin *p, HDC dc, const RECT *rc)
     StretchDIBits(dc, 0, rc->bottom - 1, rc->right, 1, 0, 0, 1, 1, &c, &bi, DIB_RGB_COLORS, SRCCOPY);
 }
 
-/* The label, composed off-screen so it never flickers: by itself, or with all of an enlarged pin.
- * What is painted afterwards goes around what was composed; false when nothing is left for it. */
-static bool compose_label(Pin *p, HDC dc, const RECT *rc)
+static void paint_label(Pin *p, HDC dc)
 {
-    bool all = enlarged(p, rc), more = true;
-    RECT part = all ? *rc : p->label_rc;
-    HDC mem = CreateCompatibleDC(dc);
-    HBITMAP bmp = CreateCompatibleBitmap(dc, part.right, part.bottom);
-    if (mem && bmp) {
-        HGDIOBJ old = SelectObject(mem, bmp);
-        if (all) {
-            paint_picture(p, mem, rc);
-            paint_outline(p, mem, rc);
-        }
-        HFONT f = label_font(p->label_s);
-        HGDIOBJ of = SelectObject(mem, f);
-        HBRUSH br = CreateSolidBrush(RGB(32, 32, 32));
-        FillRect(mem, &p->label_rc, br);
-        DeleteObject(br);
-        SetBkMode(mem, TRANSPARENT);
-        SetTextColor(mem, RGB(255, 255, 255));
-        DrawTextW(mem, p->label, -1, &p->label_rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        SelectObject(mem, of);
-        DeleteObject(f);
-        BitBlt(dc, 0, 0, part.right, part.bottom, mem, 0, 0, SRCCOPY);
-        SelectObject(mem, old);
-        more = ExcludeClipRect(dc, 0, 0, part.right, part.bottom) != NULLREGION;
-    }
-    if (mem)
-        DeleteDC(mem);
-    if (bmp)
-        DeleteObject(bmp);
-    return more;
+    if (rect_empty(&p->label_rc))
+        return;
+    HFONT f = label_font(p->label_s);
+    HGDIOBJ old = SelectObject(dc, f);
+    HBRUSH brush = CreateSolidBrush(RGB(32, 32, 32));
+    FillRect(dc, &p->label_rc, brush);
+    DeleteObject(brush);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(255, 255, 255));
+    DrawTextW(dc, p->label, -1, &p->label_rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    SelectObject(dc, old);
+    DeleteObject(f);
 }
 
+static void paint_frame(Pin *p, HDC dc, const RECT *rc)
+{
+    paint_picture(p, dc, rc);
+    paint_outline(p, dc, rc);
+    paint_label(p, dc);
+    if (p->cropping && !rect_empty(&p->crop)) {
+        FrameRect(dc, &p->crop, (HBRUSH)GetStockObject(WHITE_BRUSH));
+        RECT outer = rect_inflate(p->crop, 1);
+        FrameRect(dc, &outer, (HBRUSH)GetStockObject(BLACK_BRUSH));
+    }
+}
+
+/* Compose the dirty rectangle once so a resize exposes neither an old frame
+ * nor a half-painted outline. Reuse the staging bitmap across wheel ticks. */
 static void paint(Pin *p)
 {
     PAINTSTRUCT ps;
     HDC dc = BeginPaint(p->hwnd, &ps);
     RECT rc;
     GetClientRect(p->hwnd, &rc);
-    int state = p->cropping ? SaveDC(dc) : 0;
-    if (rect_empty(&p->label_rc) || compose_label(p, dc, &rc)) {
-        paint_picture(p, dc, &rc);
-        paint_outline(p, dc, &rc);
-    }
-    if (state)
-        RestoreDC(dc, state);
-    if (p->cropping && !rect_empty(&p->crop)) {
-        FrameRect(dc, &p->crop, (HBRUSH)GetStockObject(WHITE_BRUSH));
-        RECT outer = rect_inflate(p->crop, 1);
-        FrameRect(dc, &outer, (HBRUSH)GetStockObject(BLACK_BRUSH));
+    int w = ps.rcPaint.right - ps.rcPaint.left, h = ps.rcPaint.bottom - ps.rcPaint.top;
+    if (w > 0 && h > 0) {
+        if ((int64_t)w * h <= 16 * 1024 * 1024) {
+            if (w > P.frame.w || h > P.frame.h) {
+                img_destroy(&P.frame);
+                img_create(&P.frame, (w + 63) & ~63, (h + 63) & ~63);
+            }
+            if (P.frame.dc) {
+                SetViewportOrgEx(P.frame.dc, -ps.rcPaint.left, -ps.rcPaint.top, NULL);
+                paint_frame(p, P.frame.dc, &rc);
+                SetViewportOrgEx(P.frame.dc, 0, 0, NULL);
+                BitBlt(dc, ps.rcPaint.left, ps.rcPaint.top, w, h, P.frame.dc, 0, 0, SRCCOPY);
+                P.frame_owner = p->hwnd;
+                if (!SetTimer(p->hwnd, TIMER_FRAME, 300, NULL)) {
+                    img_destroy(&P.frame);
+                    P.frame_owner = NULL;
+                }
+            } else
+                paint_frame(p, dc, &rc);
+        } else
+            paint_frame(p, dc, &rc);
     }
     EndPaint(p->hwnd, &ps);
 }
@@ -1006,6 +1064,11 @@ static LRESULT CALLBACK pin_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_SYSKEYDOWN:
         if (pin_key(p, (UINT)wp, (lp & (1L << 30)) != 0))
             return 0;
+        if (wp == VK_SPACE && m == WM_KEYDOWN && !(lp & (1L << 30)) &&
+            GetKeyState(VK_CONTROL) >= 0 && GetKeyState(VK_SHIFT) >= 0) {
+            pin_edit(p);
+            return 0;
+        }
         break;
     case WM_SYSCHAR:
         return 0;
@@ -1025,7 +1088,13 @@ static LRESULT CALLBACK pin_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_TIMER:
-        if (wp == TIMER_LABEL) {
+        if (wp == TIMER_FRAME) {
+            KillTimer(h, TIMER_FRAME);
+            if (P.frame_owner == h) {
+                img_destroy(&P.frame);
+                P.frame_owner = NULL;
+            }
+        } else if (wp == TIMER_LABEL) {
             KillTimer(h, TIMER_LABEL);
             label_changed(p, p->label_rc);
             p->label_rc = (RECT){0};
@@ -1038,6 +1107,11 @@ static LRESULT CALLBACK pin_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         return 0;
     case WM_NCDESTROY: {
+        RemovePropW(h, L"NonRudeHWND");
+        if (P.frame_owner == h) {
+            img_destroy(&P.frame);
+            P.frame_owner = NULL;
+        }
         SetWindowLongPtrW(h, GWLP_USERDATA, 0);
         Pin **pp = p->recycled ? &P.trash : &P.list;
         while (*pp && *pp != p)
@@ -1089,20 +1163,18 @@ static bool pin_create(Pin *p, int x, int y, int w, int h)
     DwmSetWindowAttribute(hw, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof corner);
     BOOL still = TRUE; /* it is there at once: no opening or closing animation */
     DwmSetWindowAttribute(hw, DWMWA_TRANSITIONS_FORCEDISABLED, &still, sizeof still);
+    SetPropW(hw, L"NonRudeHWND", (HANDLE)1);
     SetWindowPos(hw, NULL, x, y, w, h, SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE);
     apply_alpha(p);
     return true;
 }
 
-bool pin_add(Img *img, int x, int y, bool at_cursor)
+bool pin_try_add(Img *img, int x, int y, bool at_cursor)
 {
     Pin *p = mem_alloc(sizeof *p);
-    if (!p) {
-        img_destroy(img);
+    if (!p)
         return false;
-    }
     p->img = *img;
-    memset(img, 0, sizeof *img);
     p->zoom = 1.f;
     p->alpha = 100;
     int w = p->img.w, h = p->img.h;
@@ -1122,19 +1194,34 @@ bool pin_add(Img *img, int x, int y, bool at_cursor)
         y = CLAMPI((int)c.y - h / 2, (int)wa.top, (int)wa.bottom - h);
     }
     if (!pin_create(p, x, y, w, h)) {
-        pin_free(p);
+        mem_free(p);
         return false;
     }
+    memset(img, 0, sizeof *img);
     pin_reveal(p, p->next, false);
     SetForegroundWindow(p->hwnd);
     pin_dirty();
     return true;
 }
 
-void pin_also_save(void) { also_save(P.list->img.px, P.list->img.w, P.list->img.h); } /* pin_add puts the newest first */
+bool pin_add(Img *img, int x, int y, bool at_cursor)
+{
+    if (pin_try_add(img, x, y, at_cursor))
+        return true;
+    img_destroy(img);
+    return false;
+}
+
+void pin_also_save(int x, int y)
+{
+    const Img *im = &P.list->img;
+    also_save(im->px, im->w, im->h, x + im->w / 2, y + im->h / 2);
+}
 
 bool pin_any_visible(void)
 {
+    if (image_edit_pin())
+        return true;
     for (Pin *p = P.list; p; p = p->next)
         if (IsWindowVisible(p->hwnd))
             return true;
@@ -1144,6 +1231,11 @@ bool pin_any_visible(void)
 void pin_toggle_all(void)
 {
     if (pin_any_visible()) {
+        if (image_edit_pin()) {
+            ov_leave(LEAVE_CLOSE);
+            if (image_edit_pin())
+                return;
+        }
         for (Pin *p = P.list; p; p = p->next) {
             if (p->cropping)
                 crop_end(p, false);
@@ -1198,6 +1290,11 @@ static void pin_close(Pin *p)
 
 void pin_close_all(void)
 {
+    if (image_edit_pin()) {
+        ov_leave(LEAVE_CLOSE);
+        if (image_edit_pin())
+            return;
+    }
     /* Close oldest first so the most recent pins are restored first. */
     Pin *oldest = NULL;
     while (P.list) {
@@ -1423,4 +1520,5 @@ void pin_shutdown(void)
     while (P.list)
         DestroyWindow(P.list->hwnd);
     pin_trim_trash(0);
+    img_destroy(&P.frame);
 }

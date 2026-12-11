@@ -26,6 +26,7 @@
  * No C runtime: never call memcpy, memset, wcslen, sqrtf, ... Use kernel32,
  * user32 etc. (call qword ptr [rip + __imp_Name]), the helpers in util.c, or
  * inline code (rep movsb / rep stosb are fast on every current CPU). */
+#ifdef __ASSEMBLER__
         .intel_syntax noprefix
 
 /* ---- functions ---------------------------------------------------------------- */
@@ -35,6 +36,21 @@
         .globl \name
         .def \name; .scl 2; .type 32; .endef
         .balign 16
+\name:
+        .seh_proc \name
+.endm
+
+/* An exported function of the mouse-move and paint path: \at bytes into a 64-byte line, whatever the functions
+ * before it (by name: the linker sorts the .text$ sections) come to. \at is where 1.6.2 had it, which is what the
+ * timings were measured with, so that a change elsewhere does not move the path through the instruction cache. */
+.macro HFUNC name, at
+        .section .text$\name,"x"
+        .globl \name
+        .def \name; .scl 2; .type 32; .endef
+        .balign 64
+        .if \at
+        .skip \at, 0xCC
+        .endif
 \name:
         .seh_proc \name
 .endm
@@ -115,9 +131,10 @@
 #define WM_APP_GPU_READY (WM_APP + 1)
 
 #define HK_CAPTURE 1
-#define HK_PIN 3
-#define HK_TOGGLE 4
-#define HK_COUNT 7
+#define HK_PIN 4
+#define HK_TOGGLE 5
+#define HK_COUNT 12
+#endif
 
 /* ---- shared structures ------------------------------------------------------------ */
 
@@ -168,6 +185,7 @@
 
 /* ---- floating point without the C runtime (SSE2) --------------------------------------- */
 
+#ifdef __ASSEMBLER__
 /* dst = (int)floorf(src). Out-of-range values give 0x80000000, like a C cast. */
 .macro FLOORI dst, src, tmp
         cvttss2si \dst, \src
@@ -202,3 +220,4 @@
         addss \tmp, \src
         cvttss2si \dst, \tmp
 .endm
+#endif

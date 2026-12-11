@@ -15,7 +15,8 @@
  * 1.6 times faster than batches), and a big picture from a scaled-up screen is given
  * to the detector smaller, never smaller than it would be on a 100% screen. The
  * loops of this file that touch every pixel use SSE2, which every x64 processor has. */
-#pragma GCC optimize("O2") /* the rest of the program is built for size; this file's loops are worth more */
+/* The per-pixel and detector loops below use #pragma GCC optimize("O2") with SSE2;
+ * setup and orchestration stay at the project's -Os. */
 #include "ocr.h"
 #include "ort.h"
 #include <emmintrin.h>
@@ -51,6 +52,8 @@ static struct {
     WCHAR err[200];
 } G;
 
+static SRWLOCK error_lock = SRWLOCK_INIT;
+
 const WCHAR *ocr_error(void) { return G.err; }
 
 #ifdef OCR_PROFILE /* tests/ocr: where the detector's time goes */
@@ -62,7 +65,9 @@ double ocr_prof[6]; /* input, network, boxes */
 
 static bool fail(const WCHAR *what)
 {
+    AcquireSRWLockExclusive(&error_lock);
     lstrcpynW(G.err, what, COUNTOF(G.err));
+    ReleaseSRWLockExclusive(&error_lock);
     return false;
 }
 
@@ -71,12 +76,12 @@ static bool ok(OrtStatus *st)
     if (!st)
         return true;
     const char *m = G.o.GetErrorMessage(st);
-    int i = 0;
-    for (; m[i] && i < COUNTOF(G.err) - 1; i++)
-        G.err[i] = (WCHAR)(unsigned char)m[i];
-    G.err[i] = 0;
+    WCHAR message[COUNTOF(G.err)];
+    int n = MultiByteToWideChar(CP_UTF8, 0, m, MINI(lstrlenA(m), COUNTOF(message) - 1),
+                                message, COUNTOF(message) - 1);
+    message[n] = 0;
     G.o.ReleaseStatus(st);
-    return false;
+    return fail(message);
 }
 
 static void *raw_alloc(size_t n) { return HeapAlloc(GetProcessHeap(), 0, n ? n : 1); } /* not zeroed */
@@ -125,8 +130,26 @@ static bool net_open(Net *n, const WCHAR *dir, const WCHAR *pattern, const OrtSe
     WCHAR path[MAX_PATH * 2];
     if (!find_file(dir, pattern, path, COUNTOF(path)))
         return fail(L"a model file is missing");
-    return ok(G.o.CreateSession(G.env, path, opts, &n->s)) && ok(G.o.SessionGetInputName(n->s, 0, G.alloc, &n->in)) &&
-           ok(G.o.SessionGetOutputName(n->s, 0, G.alloc, &n->out));
+    Net opened = {0};
+    if (ok(G.o.CreateSession(G.env, path, opts, &opened.s)) &&
+        ok(G.o.SessionGetInputName(opened.s, 0, G.alloc, &opened.in)) &&
+        ok(G.o.SessionGetOutputName(opened.s, 0, G.alloc, &opened.out))) {
+        *n = opened;
+        return true;
+    }
+    if (opened.in) {
+        OrtStatus *st = G.o.AllocatorFree(G.alloc, opened.in);
+        if (st)
+            G.o.ReleaseStatus(st);
+    }
+    if (opened.out) {
+        OrtStatus *st = G.o.AllocatorFree(G.alloc, opened.out);
+        if (st)
+            G.o.ReleaseStatus(st);
+    }
+    if (opened.s)
+        G.o.ReleaseSession(opened.s);
+    return false;
 }
 
 /* The two models are opened side by side: opening one takes tens of milliseconds,
@@ -186,7 +209,7 @@ static bool dict_read(void)
 
 bool ocr_load(const WCHAR *dir, int threads)
 {
-    if (G.rec.s && G.dict_at)
+    if (G.det.s && G.rec.s && G.dict_at)
         return true;
     WCHAR own[MAX_PATH * 2], path[MAX_PATH * 2];
     if (!dir) {
@@ -242,7 +265,10 @@ bool ocr_load(const WCHAR *dir, int threads)
         return false;
     if (!G.mem && !ok(G.o.CreateCpuMemoryInfo(ORT_ARENA_ALLOCATOR, ORT_MEM_DEFAULT, &G.mem)))
         return false;
+    /* Capture dimensions and text widths vary, so a memory pattern for an old shape rarely helps.
+     * Keep the CPU arena for reuse without retaining a separate plan for each shape. */
     bool good = ok(G.o.CreateSessionOptions(&det)) && ok(G.o.CreateSessionOptions(&rec)) &&
+                ok(G.o.DisableMemPattern(det)) && ok(G.o.DisableMemPattern(rec)) &&
                 ok(G.o.SetIntraOpNumThreads(det, det_threads)) && ok(G.o.SetSessionGraphOptimizationLevel(det, ORT_OPTIMIZE_ALL)) &&
                 ok(G.o.SetIntraOpNumThreads(rec, rec_threads)) && ok(G.o.SetSessionGraphOptimizationLevel(rec, ORT_OPTIMIZE_ALL)) &&
                 nets_open(dir, det, rec) && dict_read();
@@ -253,7 +279,90 @@ bool ocr_load(const WCHAR *dir, int threads)
     return good;
 }
 
+typedef struct {
+    int l, t, r, b; /* in the picture */
+    float score;
+    float cx, cy, ux, uy, ow, oh; /* slanted line (ow > 0): center, unit axis, oriented size */
+} Box;
+
+typedef struct {
+    int x0, x1, y; /* x1 inclusive */
+    int up;        /* a run of the same region nearer its first; itself for the first */
+    int l, r, b;   /* the region's box, kept in its first run (its top is that run's y) */
+    double area, sx, sy, sxx, sxy, syy; /* moments for slanted lines, kept in the first run */
+} Run;
+
+static inline double sqrt_d(double x) { return _mm_cvtsd_f64(_mm_sqrt_sd(_mm_setzero_pd(), _mm_set_sd(x))); }
+
+/* Evaluate an elongated slanted region via 2x2 PCA moments. Returns:
+ *  1 = accepted slanted box written to *b
+ * -1 = slanted region rejected (score/size too low)
+ *  0 = upright/vertical region (use the axis-aligned fast path) */
+static int det_try_slanted(const Run *q, const float *p, int W, float inv, int w, int h, Box *b)
+{
+    double inva = 1.0 / q->area, mx = q->sx * inva, my = q->sy * inva;
+    double cxx = q->sxx * inva - mx * mx, cyy = q->syy * inva - my * my, cxy = q->sxy * inva - mx * my;
+    double diff = cxx - cyy, disc = sqrt_d(diff * diff + 4.0 * cxy * cxy);
+    double lam1 = 0.5 * (cxx + cyy + disc), lam2 = 0.5 * (cxx + cyy - disc);
+    double vx = diff >= 0.0 ? lam1 - cyy : cxy, vy = diff >= 0.0 ? cxy : lam1 - cxx;
+    double vlen = sqrt_d(vx * vx + vy * vy);
+    if (vlen <= 1e-6 || lam1 <= 4.0 * (lam2 > 0.25 ? lam2 : 0.25))
+        return 0;
+    float ux = (float)(vx / vlen), uy = (float)(vy / vlen);
+    if (ux < 0.0f) { ux = -ux; uy = -uy; }
+    float auy = uy < 0.0f ? -uy : uy;
+    if (auy <= 0.05f || ux <= 0.5f)
+        return 0;
+    int x0 = q->l, x1 = q->r, y0 = q->y, y1 = q->b;
+    float fmx = (float)mx, fmy = (float)my;
+    float umin = 1e9f, umax = -1e9f, vmin = 1e9f, vmax = -1e9f, osum = 0.0f;
+    int ocnt = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int y = y0; y <= y1; y++) {
+            const float *row = p + (size_t)y * W;
+            float dy = (float)y - fmy;
+            for (int x = x0; x <= x1; x++) {
+                float dx = (float)x - fmx;
+                float pu = dx * ux + dy * uy, pv = -dx * uy + dy * ux;
+                if (!pass) {
+                    if (row[x] <= DET_THRESH) continue;
+                    if (pu < umin) umin = pu;
+                    if (pu > umax) umax = pu;
+                    if (pv < vmin) vmin = pv;
+                    if (pv > vmax) vmax = pv;
+                } else if (pu >= umin && pu <= umax && pv >= vmin && pv <= vmax) {
+                    osum += row[x];
+                    ocnt++;
+                }
+            }
+        }
+        if (!pass && (umax - umin <= (vmax - vmin) * 1.3f || vmax - vmin < 2.0f))
+            return 0;
+    }
+    float ow = umax - umin, oh = vmax - vmin;
+    float oscore = ocnt ? osum / (float)ocnt : 0.0f;
+    float grow = ow * oh * BOX_GROW / (2.0f * (ow + oh));
+    if (oscore < BOX_THRESH || oh + 2.0f * grow < 5.0f)
+        return -1;
+    float uc = 0.5f * (umin + umax), vc = 0.5f * (vmin + vmax);
+    float cx = (fmx + uc * ux - vc * uy - DET_PAD) * inv;
+    float cy = (fmy + uc * uy + vc * ux - DET_PAD) * inv;
+    float fw = (ow + 2.0f * grow) * inv, fh = (oh + 2.0f * grow) * inv;
+    if (fw <= 3.0f || fh <= 3.0f)
+        return -1;
+    float hx = 0.5f * (fw * ux + fh * auy), hy = 0.5f * (fw * auy + fh * ux);
+    b->l = CLAMPI((int)(cx - hx + 0.5f), 0, w - 1);
+    b->t = CLAMPI((int)(cy - hy + 0.5f), 0, h - 1);
+    b->r = CLAMPI((int)(cx + hx + 0.5f), 0, w - 1);
+    b->b = CLAMPI((int)(cy + hy + 0.5f), 0, h - 1);
+    b->score = oscore;
+    b->cx = cx; b->cy = cy; b->ux = ux; b->uy = uy; b->ow = fw; b->oh = fh;
+    return 1;
+}
+
 /* ---- pixels to the numbers the networks want: a colour byte v becomes v / 127.5 - 1 ---- */
+#pragma GCC push_options
+#pragma GCC optimize("O2")
 
 /* The four pixels around a point blended with 8-bit weights (0..256 across, 0..256
  * down), all four channels at once, as four floats: blue, green, red, alpha. */
@@ -316,11 +425,6 @@ static void resize_map(int n, int sn, int *at, int *weight)
 /* ---- finding the lines ---- */
 
 typedef struct {
-    int l, t, r, b; /* in the picture */
-    float score;
-} Box;
-
-typedef struct {
     float *t;    /* 3 planes (blue, green, red) of W x H */
     int W, H;    /* multiples of 32 */
     int sw, sh;  /* the picture inside, after scaling, at (DET_PAD, DET_PAD) */
@@ -344,12 +448,21 @@ static float det_scale(int w, int h, float screen)
 
 static bool det_input(const uint32_t *px, int stride, int w, int h, float scale, DetIn *d)
 {
+    size_t plane;
+    /* A very narrow strip can gain several times its original area from margins
+     * and alignment. Bound the actual model input before allocating the planes. */
+    for (;;) {
+        d->sw = scale < 1 ? MAXI(1, (int)((float)w * scale + 0.5f)) : w;
+        d->sh = scale < 1 ? MAXI(1, (int)((float)h * scale + 0.5f)) : h;
+        d->W = (d->sw + 2 * DET_PAD + 31) & ~31;
+        d->H = (d->sh + 2 * DET_PAD + 31) & ~31;
+        plane = (size_t)d->W * d->H;
+        if (plane <= (size_t)DET_CAP)
+            break;
+        float shrink = _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(DET_CAP / (float)plane)));
+        scale *= MINI(shrink, 0.99f);
+    }
     d->scale = scale;
-    d->sw = scale < 1 ? MAXI(1, (int)((float)w * scale + 0.5f)) : w;
-    d->sh = scale < 1 ? MAXI(1, (int)((float)h * scale + 0.5f)) : h;
-    d->W = (d->sw + 2 * DET_PAD + 31) & ~31;
-    d->H = (d->sh + 2 * DET_PAD + 31) & ~31;
-    size_t plane = (size_t)d->W * d->H;
     d->t = raw_alloc(plane * 3 * sizeof(float));
     int *xi = scale < 1 ? raw_alloc((size_t)d->sw * sizeof(int) * 2) : NULL;
     if (!d->t || (scale < 1 && !xi)) {
@@ -358,12 +471,12 @@ static bool det_input(const uint32_t *px, int stride, int w, int h, float scale,
         return fail(L"out of memory");
     }
     int *xw = xi ? xi + d->sw : NULL;
-    if (scale < 1)
+    if (xi)
         resize_map(d->sw, w, xi, xw);
     float step = (float)h / (float)d->sh;
     for (int y = 0; y < d->sh; y++) {
         float *b = d->t + (size_t)(y + DET_PAD) * d->W + DET_PAD, *g = b + plane, *r = g + plane;
-        if (scale < 1) {
+        if (xi) {
             float s = ((float)y + 0.5f) * step - 0.5f;
             if (s < 0)
                 s = 0;
@@ -396,14 +509,6 @@ static bool det_input(const uint32_t *px, int stride, int w, int h, float scale,
     return true;
 }
 
-/* A run of text pixels in one row. Runs that touch, across rows too, are one region:
- * each run points towards its region's first run, which carries the region's box. */
-typedef struct {
-    int x0, x1, y; /* x1 inclusive */
-    int up;        /* a run of the same region nearer its first; itself for the first */
-    int l, r, b;   /* the region's box, kept in its first run (its top is that run's y) */
-} Run;
-
 static int run_first(Run *run, int i)
 {
     while (run[i].up != i) {
@@ -426,11 +531,8 @@ static int det_boxes(const float *p, const DetIn *d, int w, int h, Box *out)
     uint64_t *bits = mem_alloc((size_t)nw * 3 * sizeof(uint64_t)); /* this row, the one above, both widened */
     int cap = 4096, nrun = 0, above = 0, above_end = 0;
     Run *run = raw_alloc((size_t)cap * sizeof(Run));
-    if (!bits || !run) {
-        mem_free(bits);
-        mem_free(run);
-        return 0;
-    }
+    if (!bits || !run)
+        goto oom;
     uint64_t *cur = bits, *prev = bits + nw, *wide = bits + 2 * nw;
     const __m128 thresh = _mm_set1_ps(DET_THRESH);
     for (int y = 0; y < H; y++) {
@@ -460,11 +562,8 @@ static int det_boxes(const float *p, const DetIn *d, int w, int h, Box *out)
                 for (; starts; starts &= starts - 1) {
                     if (nrun == cap) {
                         Run *more = HeapReAlloc(GetProcessHeap(), 0, run, (size_t)(cap *= 2) * sizeof(Run));
-                        if (!more) {
-                            mem_free(bits);
-                            mem_free(run);
-                            return 0;
-                        }
+                        if (!more)
+                            goto oom;
                         run = more;
                     }
                     Run *q = &run[nrun];
@@ -480,6 +579,13 @@ static int det_boxes(const float *p, const DetIn *d, int w, int h, Box *out)
                     Run *q = &run[at++];
                     q->x1 = k * 64 + __builtin_ctzll(ends);
                     q->l = q->x0, q->r = q->x1, q->b = y;
+                    double a = q->x0, e = q->x1, len = e - a + 1.0, yy = y;
+                    q->area = len;
+                    q->sx = len * (a + e) * 0.5;
+                    q->sy = len * yy;
+                    q->sxx = (e * (e + 1.0) * (2.0 * e + 1.0) - (a - 1.0) * a * (2.0 * a - 1.0)) * (1.0 / 6.0);
+                    q->sxy = q->sx * yy;
+                    q->syy = len * yy * yy;
                 }
             }
             /* join with the runs of the row above that touch, corners included */
@@ -492,6 +598,12 @@ static int det_boxes(const float *p, const DetIn *d, int w, int h, Box *out)
                         run[keep].l = MINI(run[keep].l, run[gone].l);
                         run[keep].r = MAXI(run[keep].r, run[gone].r);
                         run[keep].b = MAXI(run[keep].b, run[gone].b);
+                        run[keep].area += run[gone].area;
+                        run[keep].sx += run[gone].sx;
+                        run[keep].sy += run[gone].sy;
+                        run[keep].sxx += run[gone].sxx;
+                        run[keep].sxy += run[gone].sxy;
+                        run[keep].syy += run[gone].syy;
                     }
                 }
                 run[i].x1 < run[j].x1 ? i++ : j++;
@@ -510,6 +622,11 @@ static int det_boxes(const float *p, const DetIn *d, int w, int h, Box *out)
         int bw = x1 - x0, bh = y1 - y0; /* as PaddleOCR measures: between the centres of the edge pixels */
         if (MINI(bw, bh) < 3)
             continue;
+        int sl = det_try_slanted(q, p, W, inv, w, h, &out[n]);
+        if (sl) {
+            if (sl > 0) n++;
+            continue;
+        }
         __m128 sum4 = _mm_setzero_ps();
         float sum = 0;
         for (int y = y0; y <= y1; y++) {
@@ -535,12 +652,18 @@ static int det_boxes(const float *p, const DetIn *d, int w, int h, Box *out)
         b->r = CLAMPI((int)(((float)x1 + grow - DET_PAD) * inv + 0.5f), 0, w - 1);
         b->b = CLAMPI((int)(((float)y1 + grow - DET_PAD) * inv + 0.5f), 0, h - 1);
         b->score = score;
+        b->ow = 0.0f;
         if (b->r - b->l > 3 && b->b - b->t > 3)
             n++;
     }
     mem_free(bits);
     mem_free(run);
     return n;
+oom:
+    mem_free(bits);
+    mem_free(run);
+    fail(L"out of memory");
+    return -1;
 }
 
 static bool run(const Net *net, float *data, const int64_t *shape, OrtValue **out, float **values, int64_t *dims, int ndims)
@@ -638,7 +761,7 @@ static void rec_fill(const uint32_t *px, int stride, const Box *bx, bool turn, f
 }
 
 /* one UTF-8 character list entry appended as UTF-16 */
-static void add_utf8(Str *s, const char *u, int len)
+static bool add_utf8(Str *s, const char *u, int len)
 {
     for (int i = 0; i < len;) {
         unsigned c = (unsigned char)u[i++], more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
@@ -652,14 +775,16 @@ static void add_utf8(Str *s, const char *u, int len)
             w[0] = (WCHAR)(0xD800 + (c >> 10));
             w[1] = (WCHAR)(0xDC00 + (c & 0x3FF));
         }
-        str_addn(s, w, w[1] ? 2 : 1);
+        if (!ocr_text_append(s, w, w[1] ? 2 : 1))
+            return false;
     }
+    return true;
 }
 
 /* The recognizer's answer for one line (T steps of C probabilities) as text: the best
- * character of every step, without repeats and blanks. Returns the mean probability
- * of the characters kept, 0 when there are none. */
-static float decode(const float *p, int T, int C, Str *s)
+ * character of every step, without repeats and blanks. The score is the mean
+ * probability of the characters kept, 0 when there are none. */
+static bool decode(const float *p, int T, int C, Str *s, float *score)
 {
     int last = 0, kept = 0;
     float sum = 0, one = 0;
@@ -670,28 +795,58 @@ static float decode(const float *p, int T, int C, Str *s)
         float best;
         int at = argmax(p, C, probabilities, &best);
         if (at && at != last) { /* 0 is the blank */
-            if (at <= G.ndict)
-                add_utf8(s, G.dict + G.dict_at[at - 1], G.dict_at[at] - G.dict_at[at - 1] - 1);
-            else
-                str_addn(s, L" ", 1); /* the entry after the list is the space */
+            bool added = at <= G.ndict
+                             ? add_utf8(s, G.dict + G.dict_at[at - 1], G.dict_at[at] - G.dict_at[at - 1] - 1)
+                             : ocr_text_append(s, L" ", 1); /* the entry after the list is the space */
+            if (!added)
+                return fail(L"out of memory");
             sum += best;
             kept++;
         }
         last = at;
     }
-    return kept ? sum / (float)kept : 0;
+    *score = kept ? sum / (float)kept : 0;
+    return true;
+}
+#pragma GCC pop_options
+
+static void rec_fill_rot(const uint32_t *px, int stride, int img_w, int img_h, const Box *bx, float *t, int W, int rw)
+{
+    size_t plane = (size_t)W * REC_H;
+    float ux = bx->ux, uy = bx->uy, vx = -uy, vy = ux;
+    float sx_step = bx->ow / (float)rw, sy_step = bx->oh / (float)REC_H;
+    float ox = bx->cx - 0.5f * bx->ow * ux - 0.5f * bx->oh * vx;
+    float oy = bx->cy - 0.5f * bx->ow * uy - 0.5f * bx->oh * vy;
+    for (int y = 0; y < REC_H; y++) {
+        float lv = ((float)y + 0.5f) * sy_step;
+        float rx = ox + lv * vx + 0.5f * sx_step * ux;
+        float ry = oy + lv * vy + 0.5f * sx_step * uy;
+        float *b = t + (size_t)y * W, *g = b + plane, *r = g + plane;
+        for (int x = 0; x < rw; x++, rx += sx_step * ux, ry += sx_step * uy) {
+            int ix = (int)rx - ((int)rx > rx), iy = (int)ry - ((int)ry > ry);
+            int wx = (int)((rx - (float)ix) * 256.0f), wy = (int)((ry - (float)iy) * 256.0f);
+            int x0 = CLAMPI(ix, 0, img_w - 1), x1 = CLAMPI(ix + 1, 0, img_w - 1);
+            int y0 = CLAMPI(iy, 0, img_h - 1), y1 = CLAMPI(iy + 1, 0, img_h - 1);
+            const uint32_t *r0 = px + (size_t)y0 * stride, *r1 = px + (size_t)y1 * stride;
+            put3(sample(r0[x0], r0[x1], r1[x0], r1[x1], wx, wy), b + x, g + x, r + x);
+        }
+        if (rw < W) {
+            memset(b + rw, 0, (size_t)(W - rw) * sizeof(float));
+            memset(g + rw, 0, (size_t)(W - rw) * sizeof(float));
+            memset(r + rw, 0, (size_t)(W - rw) * sizeof(float));
+        }
+    }
 }
 
 /* The lines are read by several threads at once, each taking the next line off a
  * shared counter and running the recognizer for it itself. */
 typedef struct {
     const uint32_t *px;
-    int stride, nbox;
+    int stride, img_w, img_h, nbox;
     const Box *box;
     OcrLine *slot; /* one per box; .row holds the reading thread until the texts are merged */
     Scratch scratch[REC_WORKERS];
-    volatile LONG next, worker;
-    bool good;
+    volatile LONG next, worker, failed;
 } Reading;
 
 static bool read_one(Reading *j, int at, int who)
@@ -699,8 +854,8 @@ static bool read_one(Reading *j, int at, int who)
     const Box *b = &j->box[at];
     Scratch *sc = &j->scratch[who];
     int cw = b->r - b->l, ch = b->b - b->t;
-    bool turn = ch * 2 >= cw * 3;
-    float want = (float)REC_H * (turn ? (float)ch / (float)cw : (float)cw / (float)ch);
+    bool turn = b->ow <= 0.0f && ch * 2 >= cw * 3;
+    float want = (float)REC_H * (b->ow > 0.0f ? b->ow / b->oh : turn ? (float)ch / (float)cw : (float)cw / (float)ch);
     int rw = MAXI(1, (int)want + ((float)(int)want < want)), W = MAXI(REC_MIN_W, rw);
     size_t need = (size_t)W * REC_H * 3;
     if (need > sc->tcap) {
@@ -715,20 +870,29 @@ static bool read_one(Reading *j, int at, int who)
         sc->tcap = 0, sc->mapcap = 0;
         return fail(L"out of memory");
     }
-    rec_fill(j->px, j->stride, b, turn, sc->t, W, rw, sc->map);
+    if (b->ow > 0.0f)
+        rec_fill_rot(j->px, j->stride, j->img_w, j->img_h, b, sc->t, W, rw);
+    else
+        rec_fill(j->px, j->stride, b, turn, sc->t, W, rw, sc->map);
     OrtValue *res = NULL;
     float *p = NULL;
     int64_t shape[4] = {1, 3, REC_H, W}, dims[3];
     if (!run(&G.rec, sc->t, shape, &res, &p, dims, 3))
         return false;
     OcrLine *ln = &j->slot[at];
-    int steps = MINI((int)dims[1], (int)((int64_t)rw * dims[1] / W) + 2); /* the rest is padding */
+    if (dims[0] != 1 || dims[1] <= 0 || dims[1] > INT_MAX || dims[2] <= 0 || dims[2] > INT_MAX) {
+        G.o.ReleaseValue(res);
+        return fail(L"the recognition model answered in an unexpected size");
+    }
+    int steps = (int)MINI(dims[1], (int64_t)rw * dims[1] / W + 2); /* the rest is padding */
     ln->text = sc->chars.n;
-    ln->score = decode(p, steps, (int)dims[2], &sc->chars);
+    bool good = decode(p, steps, (int)dims[2], &sc->chars, &ln->score);
+    G.o.ReleaseValue(res);
+    if (!good)
+        return false;
     ln->len = sc->chars.n - ln->text;
     ln->row = who;
     ln->rc = (RECT){b->l, b->t, b->r, b->b};
-    G.o.ReleaseValue(res);
     return true;
 }
 
@@ -738,15 +902,15 @@ static DWORD WINAPI read_thread(void *arg)
     int who = (int)InterlockedIncrement(&j->worker) - 1;
     for (;;) {
         int at = (int)InterlockedIncrement(&j->next) - 1;
-        if (at >= j->nbox || !j->good)
+        if (at >= j->nbox || InterlockedCompareExchange(&j->failed, 0, 0))
             break;
         if (!read_one(j, at, who))
-            j->good = false;
+            InterlockedExchange(&j->failed, 1);
     }
     return 0;
 }
 
-static bool read_lines(const uint32_t *px, int stride, const Box *box, int nbox, OcrOut *out)
+static bool read_lines(const uint32_t *px, int stride, int w, int h, const Box *box, int nbox, OcrOut *out)
 {
     Reading *j = mem_alloc(sizeof *j);
     out->line = mem_alloc((size_t)nbox * sizeof(OcrLine));
@@ -758,7 +922,7 @@ static bool read_lines(const uint32_t *px, int stride, const Box *box, int nbox,
         mem_free(j);
         return fail(L"out of memory");
     }
-    j->px = px, j->stride = stride, j->nbox = nbox, j->box = box, j->good = true;
+    j->px = px, j->stride = stride, j->img_w = w, j->img_h = h, j->nbox = nbox, j->box = box;
     HANDLE th[REC_WORKERS];
     int nth = 0, want = MINI(G.workers, nbox) - 1;
     for (; nth < want; nth++)
@@ -770,18 +934,17 @@ static bool read_lines(const uint32_t *px, int stride, const Box *box, int nbox,
         for (int i = 0; i < nth; i++)
             CloseHandle(th[i]);
     }
-    for (int i = 0; i < nbox && j->good; i++) { /* the lines that are sure enough, into one text */
+    bool good = !j->failed;
+    for (int i = 0; i < nbox && good; i++) { /* the lines that are sure enough, into one text */
         const OcrLine *ln = &j->slot[i];
         if (ln->score < TEXT_SCORE || !ln->len)
             continue;
         OcrLine *o = &out->line[out->n++];
         *o = *ln;
         o->text = out->chars.n;
-        str_addn(&out->chars, j->scratch[ln->row].chars.p + ln->text, ln->len);
-        if (out->chars.n != o->text + o->len)
-            j->good = fail(L"out of memory");
+        if (!ocr_text_append(&out->chars, j->scratch[ln->row].chars.p + ln->text, ln->len))
+            good = fail(L"out of memory");
     }
-    bool good = j->good;
     for (int i = 0; i < REC_WORKERS; i++) {
         mem_free(j->scratch[i].t);
         mem_free(j->scratch[i].map);
@@ -809,8 +972,11 @@ static void sort_by(int *idx, int n, const float *key)
 static bool arrange(OcrOut *o)
 {
     int n = o->n;
-    if (n < 2)
+    if (n < 2) {
+        if (n)
+            o->line[0].row = 0;
         return true;
+    }
     OcrLine *sorted = mem_alloc((size_t)n * (sizeof(OcrLine) + sizeof(int) + sizeof(float)));
     if (sorted) {
         int *idx = (int *)(sorted + n);
@@ -868,8 +1034,6 @@ static bool run_band(const uint32_t *px, int stride, int w, int h, float screen,
     memset(out, 0, sizeof *out);
     if (!ready())
         return false;
-    if (w < 4 || h < 4)
-        return true;
     double t0 = now_ms(), t1 = t0;
     DetIn d;
     if (!det_input(px, stride, w, h, det_scale(w, h, screen), &d))
@@ -880,19 +1044,20 @@ static bool run_band(const uint32_t *px, int stride, int w, int h, float screen,
     float *p = NULL;
     int64_t shape[4] = {1, 3, d.H, d.W}, dims[4];
     Box *box = raw_alloc((size_t)MAX_BOXES * sizeof(Box));
-    bool good = box && run(&G.det, d.t, shape, &res, &p, dims, 4);
-    if (good && (dims[2] != d.H || dims[3] != d.W))
+    bool good = box ? run(&G.det, d.t, shape, &res, &p, dims, 4) : fail(L"out of memory");
+    if (good && (dims[0] != 1 || dims[1] != 1 || dims[2] != d.H || dims[3] != d.W))
         good = fail(L"the detection model answered in an unexpected size");
     PROF(1, t1);
     t1 = now_ms();
-    int nbox = good ? det_boxes(p, &d, w, h, box) : 0;
+    int nbox = good ? det_boxes(p, &d, w, h, box) : -1;
     PROF(2, t1);
     if (res)
         G.o.ReleaseValue(res);
     mem_free(d.t);
     out->ms_find = now_ms() - t0;
-    if (good && nbox)
-        good = read_lines(px, stride, box, nbox, out);
+    good = nbox >= 0;
+    if (nbox > 0)
+        good = read_lines(px, stride, w, h, box, nbox, out);
     mem_free(box);
     if (!good)
         ocr_free(out);
@@ -909,6 +1074,14 @@ static bool run_band(const uint32_t *px, int stride, int w, int h, float screen,
 
 bool ocr_run(const uint32_t *px, int stride, int w, int h, float screen, OcrOut *out)
 {
+    if (!px || w <= 0 || h <= 0 || stride < w || (int64_t)w * h > (1 << 28)) {
+        memset(out, 0, sizeof *out);
+        return fail(L"invalid recognition image size");
+    }
+    if (w < 4 || h < 4) {
+        memset(out, 0, sizeof *out);
+        return ready();
+    }
     int band = CLAMPI(BAND_AREA / MAXI(w, 1), 512, 2400);
     if (h <= band + BAND_LAP)
         return run_band(px, stride, w, h, screen, out) && arrange(out);
@@ -930,9 +1103,8 @@ bool ocr_run(const uint32_t *px, int stride, int w, int h, float screen, OcrOut 
                 continue;
             ln.rc.top += y0, ln.rc.bottom += y0;
             ln.text = out->chars.n;
-            str_addn(&out->chars, part.chars.p + part.line[i].text, ln.len);
             OcrLine *more = out->line;
-            if (out->chars.n != ln.text + ln.len)
+            if (!ocr_text_append(&out->chars, part.chars.p + part.line[i].text, ln.len))
                 more = NULL;
             else if (out->n == cap)
                 more = mem_grow(out->line, (size_t)(cap = cap ? cap * 2 : 256) * sizeof(OcrLine));
@@ -952,14 +1124,25 @@ bool ocr_run(const uint32_t *px, int stride, int w, int h, float screen, OcrOut 
     return arrange(out);
 }
 
-void ocr_text(const OcrOut *o, WCHAR between, Str *s)
+bool ocr_text(const OcrOut *o, WCHAR between, Str *s)
 {
+    int initial = s->n;
     for (int i = 0; i < o->n; i++) {
         const OcrLine *ln = &o->line[i];
-        if (i)
-            ln->row == o->line[i - 1].row ? str_addn(s, &between, 1) : str_addn(s, L"\r\n", 2);
-        str_addn(s, o->chars.p + ln->text, ln->len);
+        if (i) {
+            bool same_row = ln->row == o->line[i - 1].row;
+            if (!ocr_text_append(s, same_row ? &between : L"\r\n", same_row ? 1 : 2))
+                goto oom;
+        }
+        if (!ocr_text_append(s, o->chars.p + ln->text, ln->len))
+            goto oom;
     }
+    return true;
+oom:
+    s->n = initial;
+    if (s->p)
+        s->p[initial] = 0;
+    return fail(L"out of memory");
 }
 
 void ocr_free(OcrOut *o)

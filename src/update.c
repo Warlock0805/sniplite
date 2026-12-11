@@ -2,7 +2,7 @@
  * /releases/tag/<newest tag>, so one request without following redirects gives
  * the newest version: no API, no JSON, no rate limit worries. The installer is
  * then at /releases/download/<tag>/sniplite_win_setup_amd64.exe.
- * WinHTTP is loaded on demand and uses the system proxy settings. */
+ * WinHTTP uses the system proxy settings. */
 #include "update.h"
 #include <winhttp.h>
 
@@ -10,66 +10,15 @@
 #define WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY 4
 #endif
 
-typedef HINTERNET(WINAPI *PFN_Open)(LPCWSTR, DWORD, LPCWSTR, LPCWSTR, DWORD);
-typedef HINTERNET(WINAPI *PFN_Connect)(HINTERNET, LPCWSTR, INTERNET_PORT, DWORD);
-typedef HINTERNET(WINAPI *PFN_OpenRequest)(HINTERNET, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR *, DWORD);
-typedef BOOL(WINAPI *PFN_SetOption)(HINTERNET, DWORD, LPVOID, DWORD);
-typedef BOOL(WINAPI *PFN_SetTimeouts)(HINTERNET, int, int, int, int);
-typedef BOOL(WINAPI *PFN_Send)(HINTERNET, LPCWSTR, DWORD, LPVOID, DWORD, DWORD, DWORD_PTR);
-typedef BOOL(WINAPI *PFN_Receive)(HINTERNET, LPVOID);
-typedef BOOL(WINAPI *PFN_QueryHeaders)(HINTERNET, DWORD, LPCWSTR, LPVOID, LPDWORD, LPDWORD);
-typedef BOOL(WINAPI *PFN_ReadData)(HINTERNET, LPVOID, DWORD, LPDWORD);
-typedef BOOL(WINAPI *PFN_Close)(HINTERNET);
-
-static struct {
-    PFN_Open open;
-    PFN_Connect connect;
-    PFN_OpenRequest request;
-    PFN_SetOption set_option;
-    PFN_SetTimeouts timeouts;
-    PFN_Send send;
-    PFN_Receive receive;
-    PFN_QueryHeaders headers;
-    PFN_ReadData read;
-    PFN_Close close;
-} WH;
-
-static bool wh_load(void)
-{
-    if (WH.close)
-        return true;
-    /* from System32: by name alone the program's folder is searched first */
-    HMODULE h = LoadLibraryExW(L"winhttp.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!h)
-        return false;
-#define GET(field, name) WH.field = (void *)GetProcAddress(h, name)
-    GET(open, "WinHttpOpen");
-    GET(connect, "WinHttpConnect");
-    GET(request, "WinHttpOpenRequest");
-    GET(set_option, "WinHttpSetOption");
-    GET(timeouts, "WinHttpSetTimeouts");
-    GET(send, "WinHttpSendRequest");
-    GET(receive, "WinHttpReceiveResponse");
-    GET(headers, "WinHttpQueryHeaders");
-    GET(read, "WinHttpReadData");
-#undef GET
-    PFN_Close close = (PFN_Close)(void *)GetProcAddress(h, "WinHttpCloseHandle");
-    if (!WH.open || !WH.connect || !WH.request || !WH.set_option || !WH.timeouts || !WH.send || !WH.receive ||
-        !WH.headers || !WH.read || !close)
-        return false;
-    WH.close = close;
-    return true;
-}
-
 typedef struct {
     HINTERNET s, c, r;
 } Http;
 
 static void http_close(Http *h)
 {
-    if (h->r) WH.close(h->r);
-    if (h->c) WH.close(h->c);
-    if (h->s) WH.close(h->s);
+    if (h->r) WinHttpCloseHandle(h->r);
+    if (h->c) WinHttpCloseHandle(h->c);
+    if (h->s) WinHttpCloseHandle(h->s);
     memset(h, 0, sizeof *h);
 }
 
@@ -79,25 +28,25 @@ static bool http_get(Http *h, const WCHAR *host, const WCHAR *path, const WCHAR 
     memset(h, 0, sizeof *h);
     *status = 0;
     const WCHAR *ua = L"sniplite/" SNIPLITE_VERSION;
-    h->s = WH.open(ua, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    h->s = WinHttpOpen(ua, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!h->s) /* before Windows 8.1 */
-        h->s = WH.open(ua, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        h->s = WinHttpOpen(ua, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!h->s)
         return false;
-    WH.timeouts(h->s, 8000, 8000, 15000, 15000);
-    h->c = WH.connect(h->s, host, INTERNET_DEFAULT_HTTPS_PORT, 0);
+    WinHttpSetTimeouts(h->s, 8000, 8000, 15000, 15000);
+    h->c = WinHttpConnect(h->s, host, INTERNET_DEFAULT_HTTPS_PORT, 0);
     if (h->c)
-        h->r = WH.request(h->c, L"GET", path, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+        h->r = WinHttpOpenRequest(h->c, L"GET", path, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
     if (!h->r)
         return false;
     if (!follow) {
         DWORD f = WINHTTP_DISABLE_REDIRECTS;
-        WH.set_option(h->r, WINHTTP_OPTION_DISABLE_FEATURE, &f, sizeof f);
+        WinHttpSetOption(h->r, WINHTTP_OPTION_DISABLE_FEATURE, &f, sizeof f);
     }
-    if (!WH.send(h->r, headers, headers ? (DWORD)-1 : 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) || !WH.receive(h->r, NULL))
+    if (!WinHttpSendRequest(h->r, headers, headers ? (DWORD)-1 : 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) || !WinHttpReceiveResponse(h->r, NULL))
         return false;
     DWORD sz = sizeof *status;
-    return WH.headers(h->r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, status,
+    return WinHttpQueryHeaders(h->r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, status,
                       &sz, WINHTTP_NO_HEADER_INDEX) != 0;
 }
 
@@ -140,15 +89,13 @@ void update_check(UpdateResult *r)
 {
     memset(r, 0, sizeof *r);
     r->state = UPD_ERROR;
-    if (!wh_load())
-        return;
     Http h;
     DWORD status;
     if (http_get(&h, UPDATE_HOST, UPDATE_REPO L"/releases/latest", NULL, false, &status)) {
         if (status >= 300 && status < 400) {
             WCHAR loc[1024];
             DWORD sz = sizeof loc;
-            if (WH.headers(h.r, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX, loc, &sz, WINHTTP_NO_HEADER_INDEX)) {
+            if (WinHttpQueryHeaders(h.r, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX, loc, &sz, WINHTTP_NO_HEADER_INDEX)) {
                 const WCHAR *t = wcsstr(loc, L"/releases/tag/");
                 if (t) {
                     t += 14;
@@ -157,7 +104,7 @@ void update_check(UpdateResult *r)
                         n++;
                     memcpy(r->tag, t, (size_t)n * sizeof(WCHAR));
                     r->tag[n] = 0;
-                    if (n > 0)
+                    if (n > 0 && !tag_char_ok(t[n]))
                         r->state = version_cmp(r->tag, SNIPLITE_VERSION) > 0 ? UPD_NEWER : UPD_LATEST;
                 } else {
                     r->state = UPD_NONE; /* sent to /releases: nothing published yet */
@@ -174,17 +121,21 @@ void update_check(UpdateResult *r)
 
 bool update_download(const WCHAR *tag, WCHAR *path, int cap, void (*progress)(int, void *), void *ctx)
 {
-    for (const WCHAR *p = tag; *p; p++)
-        if (!tag_char_ok(*p))
-            return false;
-    if (!*tag || !wh_load())
+    if (!path || cap < MAX_PATH)
         return false;
-    WCHAR tmp[MAX_PATH], part[MAX_PATH + 8], url[256];
+    path[0] = 0;
+    if (!tag)
+        return false;
+    int nch = 0;
+    while (nch < UPDATE_TAG_CAP && tag_char_ok(tag[nch]))
+        nch++;
+    if (!nch || nch >= UPDATE_TAG_CAP || tag[nch])
+        return false;
+    WCHAR tmp[MAX_PATH], reserved[MAX_PATH], candidate[MAX_PATH];
+    WCHAR url[COUNTOF(UPDATE_REPO L"/releases/download//" SETUP_FILE) + UPDATE_TAG_CAP];
     DWORD n = GetTempPathW(MAX_PATH, tmp);
-    if (!n || n + lstrlenW(SETUP_FILE) + 8 >= MAX_PATH || cap < MAX_PATH)
+    if (!n || n >= MAX_PATH - 16)
         return false;
-    wsprintfW(path, L"%s%s", tmp, SETUP_FILE);
-    wsprintfW(part, L"%s.part", path);
     wsprintfW(url, L"%s/releases/download/%s/%s", UPDATE_REPO, tag, SETUP_FILE);
 
     Http h;
@@ -192,31 +143,38 @@ bool update_download(const WCHAR *tag, WCHAR *path, int cap, void (*progress)(in
     bool ok = false;
     if (http_get(&h, UPDATE_HOST, url, NULL, true, &status) && status == 200) {
         DWORD len = 0, sz = sizeof len;
-        if (!WH.headers(h.r, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &len,
+        if (!WinHttpQueryHeaders(h.r, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &len,
                         &sz, WINHTTP_NO_HEADER_INDEX))
             len = 0;
-        enum { BUF = 64 * 1024 };
-        BYTE *buf = mem_alloc(BUF); /* on the heap: a static buffer would sit in the exe's data */
-        HANDLE f = buf ? CreateFileW(part, GENERIC_WRITE | DELETE, FILE_SHARE_DELETE, NULL, CREATE_ALWAYS,
-                                     FILE_ATTRIBUTE_NORMAL, NULL)
-                       : INVALID_HANDLE_VALUE;
+        enum { BUF = 64 * 1024, MIN_SETUP = 32 * 1024, MAX_SETUP = 64 * 1024 * 1024 };
+        BYTE *buf = !len || (len >= MIN_SETUP && len <= MAX_SETUP) ? mem_alloc(BUF) : NULL;
+        HANDLE f = INVALID_HANDLE_VALUE;
+        if (buf && GetTempFileNameW(tmp, L"snl", 0, reserved)) {
+            lstrcpyW(candidate, reserved);
+            lstrcpyW(candidate + lstrlenW(candidate) - 3, L"exe");
+            f = CreateFileW(candidate, GENERIC_WRITE | DELETE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+            DeleteFileW(reserved);
+        }
         if (f != INVALID_HANDLE_VALUE) {
             /* delete on close, so a cancelled or killed download leaves nothing in %TEMP% */
             FILE_DISPOSITION_INFO del = {TRUE};
-            SetFileInformationByHandle(f, FileDispositionInfo, &del, sizeof del);
             DWORD total = 0, got, w;
             BYTE head[2] = {0, 0};
-            ok = true;
-            for (;;) {
-                if (!WH.read(h.r, buf, BUF, &got)) {
+            ok = SetFileInformationByHandle(f, FileDispositionInfo, &del, sizeof del) != 0;
+            while (ok) {
+                if (!WinHttpReadData(h.r, buf, BUF, &got)) {
                     ok = false;
                     break;
                 }
                 if (!got)
                     break;
+                if (got > BUF || got > MAX_SETUP - total || (len && got > len - total)) {
+                    ok = false;
+                    break;
+                }
                 if (total < 2)
                     memcpy(head + total, buf, MINI(2 - total, got));
-                if (!WriteFile(f, buf, got, &w, NULL) || w != got || total + got > 64u * 1024 * 1024) {
+                if (!WriteFile(f, buf, got, &w, NULL) || w != got) {
                     ok = false;
                     break;
                 }
@@ -225,16 +183,17 @@ bool update_download(const WCHAR *tag, WCHAR *path, int cap, void (*progress)(in
                     progress(len ? (int)((unsigned long long)total * 100 / len) : -1, ctx);
             }
             /* a Windows executable of plausible size, complete if the size was announced */
-            ok = ok && head[0] == 'M' && head[1] == 'Z' && total >= 32 * 1024 && (!len || total == len);
+            ok = ok && head[0] == 'M' && head[1] == 'Z' && total >= MIN_SETUP && (!len || total == len);
             if (ok) {
                 del.DeleteFile = FALSE; /* keep it */
                 ok = SetFileInformationByHandle(f, FileDispositionInfo, &del, sizeof del) != 0;
             }
-            CloseHandle(f);
-            if (ok)
-                ok = MoveFileExW(part, path, MOVEFILE_REPLACE_EXISTING) != 0;
-            if (!ok)
-                DeleteFileW(part);
+            if (!CloseHandle(f) || !ok) {
+                DeleteFileW(candidate);
+                ok = false;
+            } else {
+                lstrcpyW(path, candidate);
+            }
         }
         mem_free(buf);
     }
@@ -242,18 +201,32 @@ bool update_download(const WCHAR *tag, WCHAR *path, int cap, void (*progress)(in
     return ok;
 }
 
+/* update_download has checked the official release download. Keep the file
+ * read-locked while starting the installer in the current installation folder. */
+bool update_launch(const WCHAR *setup, PROCESS_INFORMATION *process)
+{
+    HANDLE guard = CreateFileW(setup, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (guard == INVALID_HANDLE_VALUE)
+        return false;
+    Str cmd = {0};
+    update_setup_cmd(&cmd, setup);
+    STARTUPINFOW si = {sizeof si};
+    bool started = cmd.p && CreateProcessW(setup, cmd.p, NULL, NULL, FALSE, 0, NULL, NULL, &si, process);
+    str_free(&cmd);
+    CloseHandle(guard);
+    return started;
+}
+
 bool http_fetch(const WCHAR *host, const WCHAR *path, const WCHAR *headers, DWORD *status,
                 bool (*sink)(const void *data, DWORD n, void *ctx), void *ctx)
 {
     *status = 0;
-    if (!wh_load())
-        return false;
     enum { BUF = 64 * 1024 };
     BYTE *buf = mem_alloc(BUF);
     Http h;
     bool ok = buf && http_get(&h, host, path, headers, true, status) && (*status == 200 || *status == 206);
     for (DWORD got = 0; ok;) {
-        ok = WH.read(h.r, buf, BUF, &got) != 0;
+        ok = WinHttpReadData(h.r, buf, BUF, &got) != 0;
         if (!ok || !got)
             break; /* failed, or the end */
         if (!sink(buf, got, ctx)) {
@@ -277,15 +250,6 @@ static int own_dir(WCHAR *dir)
         n--;
     dir[n] = 0;
     return (int)n;
-}
-
-bool update_installed_copy(void)
-{
-    WCHAR com[MAX_PATH + 16];
-    if (!own_dir(com))
-        return false;
-    lstrcatW(com, L"sniplite.com");
-    return GetFileAttributesW(com) != INVALID_FILE_ATTRIBUTES;
 }
 
 void update_setup_cmd(Str *cmd, const WCHAR *setup)

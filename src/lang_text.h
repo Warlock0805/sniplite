@@ -2,10 +2,10 @@
  *   X(name, 简体中文, 繁體中文, English, 日本語, 한국어, Français, Deutsch, Español)
  * Included several times with different X (lang.h: the numbers S_<name>; lang.c: the
  * texts; lang.inc: the numbers for the assembly). Each program has its own rows:
- * sniplite.com (CONSOLE), the installer (SETUP), sniplite.exe (neither).
+ * the installer (SETUP) and the application, including its commands.
  * A row's texts take the same % arguments in the same order. */
 
-#if defined(CONSOLE)
+#if !defined(SETUP)
 
 X(HELP,
   "：又快又轻的截图工具\n"
@@ -14,7 +14,10 @@ X(HELP,
   "  sniplite capture             开始截图，和按 F1 一样\n"
   "  sniplite capture --full --out a.png        整个屏幕存成文件\n"
   "  sniplite capture --rect 0,0,800,600        截这块区域到剪贴板\n"
+  "  sniplite capture --wait --out 文件夹\\      选一块区域存进文件夹，选完才返回\n"
+  "  sniplite capture --wait --once             未在运行时：截完图就退出\n"
   "  sniplite pin [图片]          贴到屏幕，不给图片就贴剪贴板\n"
+  "  sniplite pick                打开取色器，单击复制颜色（可连续取色）\n"
   "  sniplite ocr                 框选一块区域识别文字，加 --copy 直接复制\n"
   "  sniplite settings            打开首选项\n"
   "  sniplite update              检查更新，加 --install 直接装上新版本\n"
@@ -22,12 +25,12 @@ X(HELP,
   "  sniplite quit                退出\n"
   "\n"
   "小提示：\n"
-  "  capture 还能加 --clip（复制）、--pin（贴图），可以一起用\n"
-  "  start 可以临时换热键：--hotkey Ctrl+Alt+A（另有 --pin-hotkey、--toggle-hotkey）\n"
+  "  capture 还能加 --clip（复制）、--pin（贴图），可以一起用；--out 也可以给文件夹\n"
+  "  start 可以临时换热键：--hotkey Ctrl+Alt+A（另有 --pin-hotkey、--toggle-hotkey、--record-hotkey）\n"
   "  start --gdi 用省内存的截屏方式，--dxgi 换回最快的\n"
   "  任何命令加 --json，输出给程序读\n"
   "\n"
-  "退出码：0 成功，1 失败，2 参数不对，3 没在运行，4 没东西可贴，5 热键被占用\n",
+  "退出码：0 成功，1 失败，2 参数不对，3 没在运行，4 没东西可贴，5 热键被占用，6 截图取消了\n",
 
   "：又快又輕的截圖工具\n"
   "\n"
@@ -35,7 +38,10 @@ X(HELP,
   "  sniplite capture             開始截圖，和按 F1 一樣\n"
   "  sniplite capture --full --out a.png        整個螢幕存成檔案\n"
   "  sniplite capture --rect 0,0,800,600        截這塊區域到剪貼簿\n"
+  "  sniplite capture --wait --out 資料夾\\      選一塊區域存進資料夾，選完才返回\n"
+  "  sniplite capture --wait --once             未在執行時：截完圖就結束\n"
   "  sniplite pin [圖片]          貼到螢幕，不給圖片就貼剪貼簿\n"
+  "  sniplite pick                開啟取色器，按一下複製顏色（可連續取色）\n"
   "  sniplite ocr                 框選一塊區域辨識文字，加 --copy 直接複製\n"
   "  sniplite settings            開啟偏好設定\n"
   "  sniplite update              檢查更新，加 --install 直接裝上新版本\n"
@@ -43,12 +49,12 @@ X(HELP,
   "  sniplite quit                結束\n"
   "\n"
   "小提示：\n"
-  "  capture 還能加 --clip（複製）、--pin（貼圖），可以一起用\n"
-  "  start 可以臨時換快速鍵：--hotkey Ctrl+Alt+A（另有 --pin-hotkey、--toggle-hotkey）\n"
+  "  capture 還能加 --clip（複製）、--pin（貼圖），可以一起用；--out 也可以給資料夾\n"
+  "  start 可以臨時換快速鍵：--hotkey Ctrl+Alt+A（另有 --pin-hotkey、--toggle-hotkey、--record-hotkey）\n"
   "  start --gdi 用省記憶體的截圖方式，--dxgi 換回最快的\n"
   "  任何指令加 --json，輸出給程式讀\n"
   "\n"
-  "結束代碼：0 成功，1 失敗，2 參數不對，3 沒在執行，4 沒東西可貼，5 快速鍵被佔用\n",
+  "結束代碼：0 成功，1 失敗，2 參數不對，3 沒在執行，4 沒東西可貼，5 快速鍵被佔用，6 截圖取消了\n",
 
   ": fast, light screenshots\n"
   "\n"
@@ -56,7 +62,10 @@ X(HELP,
   "  sniplite capture             start a capture, like pressing F1\n"
   "  sniplite capture --full --out a.png        save the whole screen to a file\n"
   "  sniplite capture --rect 0,0,800,600        copy that area to the clipboard\n"
+  "  sniplite capture --wait --out folder\\      select an area into that folder; returns when done\n"
+  "  sniplite capture --wait --once             if not running yet: quits when it is done\n"
   "  sniplite pin [image]         pin an image, or the clipboard without one\n"
+  "  sniplite pick                open the color picker; click to copy (stays open)\n"
   "  sniplite ocr                 select an area and read its text; --copy copies it at once\n"
   "  sniplite settings            open Settings\n"
   "  sniplite update              check for updates; --install installs the new version\n"
@@ -64,12 +73,12 @@ X(HELP,
   "  sniplite quit                quit\n"
   "\n"
   "Tips:\n"
-  "  capture also takes --clip (copy) and --pin (pin), together if you like\n"
-  "  start can set hotkeys for this run: --hotkey Ctrl+Alt+A (also --pin-hotkey, --toggle-hotkey)\n"
+  "  capture also takes --clip (copy) and --pin (pin), together if you like; --out also takes a folder\n"
+  "  start can set hotkeys for this run: --hotkey Ctrl+Alt+A (also --pin-hotkey, --toggle-hotkey, --record-hotkey)\n"
   "  start --gdi uses the low-memory capture mode, --dxgi goes back to the fastest\n"
   "  add --json to any command for output a program can read\n"
   "\n"
-  "Exit codes: 0 ok, 1 failed, 2 bad arguments, 3 not running, 4 nothing to pin, 5 hotkey in use\n",
+  "Exit codes: 0 ok, 1 failed, 2 bad arguments, 3 not running, 4 nothing to pin, 5 hotkey in use, 6 cancelled\n",
 
   "：軽くて速いスクリーンショットツール\n"
   "\n"
@@ -77,7 +86,10 @@ X(HELP,
   "  sniplite capture             キャプチャ開始（F1 と同じ）\n"
   "  sniplite capture --full --out a.png        画面全体をファイルに保存\n"
   "  sniplite capture --rect 0,0,800,600        この範囲をクリップボードにコピー\n"
+  "  sniplite capture --wait --out フォルダー\\  範囲を選んでフォルダーに保存、終わってから戻る\n"
+  "  sniplite capture --wait --once             起動していなければ、終わったら終了\n"
   "  sniplite pin [画像]          画像をピン留め（省略時はクリップボード）\n"
+  "  sniplite pick                カラーピッカーを開き、クリックで色をコピー（連続可）\n"
   "  sniplite ocr                 範囲を選んで文字を読み取る。--copy でそのままコピー\n"
   "  sniplite settings            設定を開く\n"
   "  sniplite update              更新を確認（--install で新バージョンをインストール）\n"
@@ -85,12 +97,12 @@ X(HELP,
   "  sniplite quit                終了\n"
   "\n"
   "ヒント：\n"
-  "  capture には --clip（コピー）と --pin（ピン留め）も付けられます（併用可）\n"
-  "  start でホットキーを一時変更：--hotkey Ctrl+Alt+A（--pin-hotkey、--toggle-hotkey も）\n"
+  "  capture には --clip（コピー）と --pin（ピン留め）も付けられます（併用可）。--out にはフォルダーも指定可\n"
+  "  start でホットキーを一時変更：--hotkey Ctrl+Alt+A（--pin-hotkey、--toggle-hotkey、--record-hotkey も）\n"
   "  start --gdi は省メモリ方式、--dxgi で最速の方式に戻します\n"
   "  どのコマンドも --json でプログラム向けの出力になります\n"
   "\n"
-  "終了コード：0 成功、1 失敗、2 引数エラー、3 未起動、4 ピン留め対象なし、5 ホットキー使用中\n",
+  "終了コード：0 成功、1 失敗、2 引数エラー、3 未起動、4 ピン留め対象なし、5 ホットキー使用中、6 キャンセル\n",
 
   ": 가볍고 빠른 화면 캡처 도구\n"
   "\n"
@@ -98,7 +110,10 @@ X(HELP,
   "  sniplite capture             캡처 시작 (F1과 같음)\n"
   "  sniplite capture --full --out a.png        전체 화면을 파일로 저장\n"
   "  sniplite capture --rect 0,0,800,600        이 영역을 클립보드에 복사\n"
+  "  sniplite capture --wait --out 폴더\\        영역을 골라 폴더에 저장, 끝나면 돌아옴\n"
+  "  sniplite capture --wait --once             실행 중이 아니었으면 끝난 뒤 종료\n"
   "  sniplite pin [이미지]        화면에 고정 (이미지가 없으면 클립보드)\n"
+  "  sniplite pick                색상 추출기를 열고 클릭해 색 복사 (연속 가능)\n"
   "  sniplite ocr                 영역을 선택해 텍스트 인식, --copy 는 바로 복사\n"
   "  sniplite settings            설정 열기\n"
   "  sniplite update              업데이트 확인 (--install로 새 버전 설치)\n"
@@ -106,12 +121,12 @@ X(HELP,
   "  sniplite quit                종료\n"
   "\n"
   "팁:\n"
-  "  capture에 --clip(복사), --pin(고정)을 함께 쓸 수 있습니다\n"
-  "  start로 단축키를 임시 변경: --hotkey Ctrl+Alt+A (--pin-hotkey, --toggle-hotkey도 가능)\n"
+  "  capture에 --clip(복사), --pin(고정)을 함께 쓸 수 있습니다. --out에는 폴더도 됩니다\n"
+  "  start로 단축키를 임시 변경: --hotkey Ctrl+Alt+A (--pin-hotkey, --toggle-hotkey, --record-hotkey도 가능)\n"
   "  start --gdi는 메모리 절약 방식을 쓰고, --dxgi는 가장 빠른 방식으로 되돌립니다\n"
   "  어떤 명령이든 --json을 붙이면 프로그램용 출력이 됩니다\n"
   "\n"
-  "종료 코드: 0 성공, 1 실패, 2 잘못된 인수, 3 실행 중 아님, 4 고정할 것 없음, 5 단축키 사용 중\n",
+  "종료 코드: 0 성공, 1 실패, 2 잘못된 인수, 3 실행 중 아님, 4 고정할 것 없음, 5 단축키 사용 중, 6 취소됨\n",
 
   " : des captures d'écran rapides et légères\n"
   "\n"
@@ -119,7 +134,10 @@ X(HELP,
   "  sniplite capture             lancer une capture, comme avec F1\n"
   "  sniplite capture --full --out a.png        enregistrer tout l'écran dans un fichier\n"
   "  sniplite capture --rect 0,0,800,600        copier cette zone dans le presse-papiers\n"
+  "  sniplite capture --wait --out dossier\\     choisir une zone pour ce dossier, attendre la fin\n"
+  "  sniplite capture --wait --once             s'il ne tournait pas : quitte une fois fini\n"
   "  sniplite pin [image]         épingler une image, sinon le presse-papiers\n"
+  "  sniplite pick                ouvrir la pipette ; un clic copie la couleur (reste ouvert)\n"
   "  sniplite ocr                 sélectionner une zone et lire son texte ; --copy le copie aussitôt\n"
   "  sniplite settings            ouvrir les préférences\n"
   "  sniplite update              chercher une mise à jour ; --install l'installe\n"
@@ -127,12 +145,12 @@ X(HELP,
   "  sniplite quit                quitter\n"
   "\n"
   "Astuces :\n"
-  "  capture accepte aussi --clip (copier) et --pin (épingler), ensemble si besoin\n"
-  "  start peut changer les raccourcis pour cette fois : --hotkey Ctrl+Alt+A (aussi --pin-hotkey, --toggle-hotkey)\n"
+  "  capture accepte aussi --clip (copier) et --pin (épingler), ensemble si besoin ; --out accepte un dossier\n"
+  "  start peut changer les raccourcis pour cette fois : --hotkey Ctrl+Alt+A (aussi --pin-hotkey, --toggle-hotkey, --record-hotkey)\n"
   "  start --gdi choisit la capture économe en mémoire, --dxgi revient à la plus rapide\n"
   "  ajoutez --json à une commande pour une sortie lisible par un programme\n"
   "\n"
-  "Codes de sortie : 0 succès, 1 échec, 2 arguments invalides, 3 non lancé, 4 rien à épingler, 5 raccourci déjà pris\n",
+  "Codes de sortie : 0 succès, 1 échec, 2 arguments invalides, 3 non lancé, 4 rien à épingler, 5 raccourci déjà pris, 6 annulée\n",
 
   ": schnelles, schlankes Screenshot-Tool\n"
   "\n"
@@ -140,7 +158,10 @@ X(HELP,
   "  sniplite capture             Aufnahme starten, wie mit F1\n"
   "  sniplite capture --full --out a.png        ganzen Bildschirm in eine Datei speichern\n"
   "  sniplite capture --rect 0,0,800,600        diesen Bereich in die Zwischenablage kopieren\n"
+  "  sniplite capture --wait --out Ordner\\      Bereich wählen, in diesen Ordner; wartet bis zum Ende\n"
+  "  sniplite capture --wait --once             lief es noch nicht: beendet sich danach\n"
   "  sniplite pin [Bild]          Bild anheften, ohne Bild die Zwischenablage\n"
+  "  sniplite pick                Farbwähler öffnen; Klick kopiert die Farbe (bleibt offen)\n"
   "  sniplite ocr                 Bereich wählen und Text erkennen; --copy kopiert ihn sofort\n"
   "  sniplite settings            Einstellungen öffnen\n"
   "  sniplite update              nach Updates suchen; --install installiert die neue Version\n"
@@ -148,12 +169,12 @@ X(HELP,
   "  sniplite quit                beenden\n"
   "\n"
   "Tipps:\n"
-  "  capture kennt auch --clip (kopieren) und --pin (anheften), auch zusammen\n"
-  "  start kann Tastenkürzel für diesen Lauf setzen: --hotkey Ctrl+Alt+A (auch --pin-hotkey, --toggle-hotkey)\n"
+  "  capture kennt auch --clip (kopieren) und --pin (anheften), auch zusammen; --out nimmt auch einen Ordner\n"
+  "  start kann Tastenkürzel für diesen Lauf setzen: --hotkey Ctrl+Alt+A (auch --pin-hotkey, --toggle-hotkey, --record-hotkey)\n"
   "  start --gdi nimmt den sparsamen Aufnahmemodus, --dxgi wieder den schnellsten\n"
   "  mit --json liefert jeder Befehl eine Ausgabe für Programme\n"
   "\n"
-  "Exitcodes: 0 ok, 1 Fehler, 2 falsche Argumente, 3 läuft nicht, 4 nichts zum Anheften, 5 Tastenkürzel belegt\n",
+  "Exitcodes: 0 ok, 1 Fehler, 2 falsche Argumente, 3 läuft nicht, 4 nichts zum Anheften, 5 Tastenkürzel belegt, 6 abgebrochen\n",
 
   ": capturas de pantalla rápidas y ligeras\n"
   "\n"
@@ -161,7 +182,10 @@ X(HELP,
   "  sniplite capture             iniciar una captura, como con F1\n"
   "  sniplite capture --full --out a.png        guardar toda la pantalla en un archivo\n"
   "  sniplite capture --rect 0,0,800,600        copiar esa zona al portapapeles\n"
+  "  sniplite capture --wait --out carpeta\\     elegir una zona para esa carpeta y esperar al final\n"
+  "  sniplite capture --wait --once             si no estaba abierto: se cierra al terminar\n"
   "  sniplite pin [imagen]        fijar una imagen o, sin ella, el portapapeles\n"
+  "  sniplite pick                abrir el cuentagotas; un clic copia el color (sigue abierto)\n"
   "  sniplite ocr                 seleccionar una zona y leer su texto; --copy lo copia al momento\n"
   "  sniplite settings            abrir los ajustes\n"
   "  sniplite update              buscar actualizaciones; --install instala la nueva versión\n"
@@ -169,22 +193,13 @@ X(HELP,
   "  sniplite quit                salir\n"
   "\n"
   "Consejos:\n"
-  "  capture también admite --clip (copiar) y --pin (fijar), juntos si quieres\n"
-  "  start puede cambiar los atajos para esta vez: --hotkey Ctrl+Alt+A (también --pin-hotkey, --toggle-hotkey)\n"
+  "  capture también admite --clip (copiar) y --pin (fijar), juntos si quieres; --out admite una carpeta\n"
+  "  start puede cambiar los atajos para esta vez: --hotkey Ctrl+Alt+A (también --pin-hotkey, --toggle-hotkey, --record-hotkey)\n"
   "  start --gdi usa el modo ligero, --dxgi vuelve al rápido\n"
   "  añade --json a cualquier comando para una salida legible por programas\n"
   "\n"
-  "Códigos de salida: 0 correcto, 1 error, 2 argumentos incorrectos, 3 no iniciado, 4 nada que fijar, 5 atajo en uso\n")
+  "Códigos de salida: 0 correcto, 1 error, 2 argumentos incorrectos, 3 no iniciado, 4 nada que fijar, 5 atajo en uso, 6 cancelada\n")
 
-X(NO_EXE,
-  "找不到 sniplite.exe，它必须和 sniplite.com 放在同一个文件夹里\n",
-  "找不到 sniplite.exe，它必須和 sniplite.com 放在同一個資料夾裡\n",
-  "sniplite.exe not found. It must be in the same folder as sniplite.com\n",
-  "sniplite.exe が見つかりません。sniplite.com と同じフォルダーに置いてください\n",
-  "sniplite.exe를 찾을 수 없습니다. sniplite.com과 같은 폴더에 있어야 합니다\n",
-  "sniplite.exe introuvable. Il doit être dans le même dossier que sniplite.com\n",
-  "sniplite.exe nicht gefunden. Es muss im selben Ordner wie sniplite.com liegen\n",
-  "No se encuentra sniplite.exe. Debe estar en la misma carpeta que sniplite.com\n")
 X(CANNOT_START,
   "无法启动 sniplite.exe\n", "無法啟動 sniplite.exe\n", "Cannot start sniplite.exe\n",
   "sniplite.exe を起動できません\n", "sniplite.exe를 시작할 수 없습니다\n",
@@ -239,6 +254,11 @@ X(NOT_RUNNING,
   "sniplite 没有在运行\n", "sniplite 沒有在執行\n", "sniplite is not running\n",
   "sniplite は起動していません\n", "sniplite가 실행 중이 아닙니다\n", "sniplite n'est pas lancé\n",
   "sniplite läuft nicht\n", "sniplite no está en ejecución\n")
+X(GONE,
+  "sniplite 在截图结束前退出了\n", "sniplite 在截圖結束前結束了\n", "sniplite quit before the capture ended\n",
+  "キャプチャの終了前に sniplite が終了しました\n", "캡처가 끝나기 전에 sniplite가 종료되었습니다\n",
+  "sniplite s'est fermé avant la fin de la capture\n", "sniplite wurde vor dem Ende der Aufnahme beendet\n",
+  "sniplite se cerró antes de terminar la captura\n")
 X(NO_CONNECT,
   "无法连接 sniplite 后台进程\n", "無法連線到 sniplite 背景處理程序\n",
   "Cannot reach the sniplite background process\n", "sniplite のバックグラウンドプロセスに接続できません\n",
@@ -247,7 +267,9 @@ X(NO_CONNECT,
   "Der Hintergrundprozess von sniplite ist nicht erreichbar\n",
   "No se puede conectar con el proceso en segundo plano de sniplite\n")
 
-#elif defined(SETUP)
+#endif
+
+#if defined(SETUP)
 
 X(FONT, "Microsoft YaHei UI", "Microsoft JhengHei UI", "Segoe UI", "Yu Gothic UI", "Malgun Gothic", "Segoe UI",
   "Segoe UI", "Segoe UI")
@@ -331,6 +353,9 @@ X(ERR_GDI_DXGI,
 X(ST_HK_CAPTURE,
   "截图热键", "截圖快速鍵", "Capture key", "キャプチャキー", "캡처 단축키", "Touche capture", "Aufnahmetaste",
   "Atajo capturar")
+X(ST_HK_COPY,
+  "截屏复制热键", "截圖複製快速鍵", "Capture & copy", "撮影とコピー", "캡처 및 복사", "Capturer/copier", "Aufn. & kopieren",
+  "Capturar/copiar")
 X(ST_HK_QUICK,
   "快速截屏热键", "快速截圖快速鍵", "Quick capture", "クイック撮影", "빠른 캡처", "Capture rapide", "Schnellaufnahme",
   "Captura rápida")
@@ -343,6 +368,12 @@ X(ST_HK_TOGGLE,
 X(ST_HK_OCR, "识别文字热键", "辨識文字快速鍵", "Read text key", "文字認識キー", "인식 단축키", "Touche texte", "Texttaste", "Atajo texto")
 X(ST_HK_OCRCOPY, "复制文字热键", "複製文字快速鍵", "Copy text key", "文字コピーキー", "복사 단축키", "Touche copie", "Kopiertaste",
   "Atajo copiar")
+X(ST_HK_PICK,
+  "取色器热键", "取色器快速鍵", "Picker key", "カラーピッカーキー", "색상 추출 단축키", "Touche pipette",
+  "Farbwähler-Taste", "Atajo cuentagotas")
+X(ST_HK_RECORD,
+  "录屏热键", "螢幕錄影快速鍵", "Recording key", "録画キー", "녹화 단축키", "Touche enregistrement",
+  "Bildschirmaufnahme-Taste", "Atajo grabar")
 X(ST_RUNNING,
   "sniplite %s 正在后台运行（PID %lu）\n", "sniplite %s 正在背景執行（PID %lu）\n",
   "sniplite %s is running (PID %lu)\n", "sniplite %s 実行中（PID %lu）\n", "sniplite %s 실행 중 (PID %lu)\n",
@@ -427,13 +458,10 @@ X(PIN_FAILED,
 X(CAPTURING,
   "正在截图中\n", "正在截圖\n", "A capture is in progress\n", "キャプチャ中です\n", "캡처 중입니다\n",
   "Capture en cours\n", "Eine Aufnahme läuft bereits\n", "Captura en curso\n")
-X(ERR_NEED_RECT,
-  "--out / --clip / --pin 需要和 --rect 或 --full 一起用\n",
-  "--out / --clip / --pin 需要和 --rect 或 --full 一起用\n",
-  "--out / --clip / --pin need --rect or --full\n", "--out / --clip / --pin には --rect か --full が必要です\n",
-  "--out / --clip / --pin은 --rect 또는 --full과 함께 써야 합니다\n",
-  "--out / --clip / --pin exigent --rect ou --full\n", "--out / --clip / --pin brauchen --rect oder --full\n",
-  "--out / --clip / --pin requieren --rect o --full\n")
+/* `capture --wait`: how the capture ended */
+X(CAP_SEL,
+  "已截取 %d×%d\n", "已截圖 %d×%d\n", "Captured %d×%d\n", "%d×%d をキャプチャしました\n", "%d×%d 캡처됨\n",
+  "Capturé %d×%d\n", "%d×%d aufgenommen\n", "Capturado %d×%d\n")
 X(CAP_CANNOT,
   "无法开始截图\n", "無法開始截圖\n", "Cannot start a capture\n", "キャプチャを開始できません\n",
   "캡처를 시작할 수 없습니다\n", "Impossible de lancer la capture\n", "Aufnahme lässt sich nicht starten\n",
@@ -492,6 +520,9 @@ X(M_HIDE_PINS,
 X(M_CLOSE_PINS,
   "关闭所有贴图", "關閉所有貼圖", "Close all pins", "すべてのピンを閉じる", "고정 이미지 모두 닫기",
   "Fermer les épingles", "Alle Pins schließen", "Cerrar las fijadas")
+X(M_DISABLE_HK,
+  "禁用快捷键", "停用快速鍵", "Disable hotkeys", "ホットキーを無効化", "단축키 비활성화",
+  "Désactiver les raccourcis", "Tastenkürzel deaktivieren", "Desactivar atajos")
 X(M_SETTINGS, "首选项...", "偏好設定...", "Settings...", "設定...", "설정...", "Préférences...",
   "Einstellungen...", "Ajustes...")
 X(M_HELP, "帮助", "說明", "Help", "ヘルプ", "도움말", "Aide", "Hilfe", "Ayuda")
@@ -533,11 +564,8 @@ X(SHORTCUTS_TITLE,
   "Raccourcis de sniplite", "sniplite-Tastenkürzel", "Atajos de sniplite")
 /* the tabs, in the order of PG_* */
 X(TAB_GENERAL, "常规", "一般", "General", "全般", "일반", "Général", "Allgemein", "General")
-X(TAB_CAPTURE, "截屏", "截圖", "Capture", "キャプチャ", "캡처", "Capture", "Aufnahme", "Captura")
-X(TAB_HOTKEYS, "控制", "快速鍵", "Hotkeys", "ホットキー", "단축키", "Raccourcis", "Tasten", "Atajos")
-X(TAB_PINS,
-  "贴图", "貼圖", "Pins", "ピン留め",
-  "고정 이미지", "Épingles", "Pins", "Fijadas")
+X(TAB_CAPTURE, "截图", "截圖", "Capture", "キャプチャ", "캡처", "Capture", "Aufnahme", "Captura")
+X(TAB_HOTKEYS, "快捷键", "快速鍵", "Hotkeys", "ホットキー", "단축키", "Raccourcis", "Tasten", "Atajos")
 X(TAB_UPDATE, "更新", "更新", "Update", "更新", "업데이트", "Mise à jour", "Update", "Actualización")
 X(TAB_OCR, "文字识别", "文字辨識", "OCR", "OCR", "OCR", "OCR", "OCR", "OCR")
 X(TAB_ABOUT, "关于", "關於", "About", "情報", "정보", "À propos", "Info", "Acerca de")
@@ -548,14 +576,14 @@ X(G_TRAY,
   "显示托盘图标", "顯示系統匣圖示", "Show the tray icon", "トレイアイコンを表示", "트레이 아이콘 표시",
   "Icône dans la zone de notification", "Tray-Symbol anzeigen", "Mostrar el icono de la bandeja")
 X(G_TRAY_HIDDEN,
-  "托盘图标已隐藏 打开首选项的方法：\n\t1- 再次运行sniplite.exe\n\t2- 贴图时 右键菜单打开首选项",
-  "系統匣圖示已隱藏 開啟偏好設定的方法：\n\t1- 再次執行sniplite.exe\n\t2- 貼圖時 右鍵選單開啟偏好設定",
-  "The tray icon is hidden. To open Settings:\n\t1- Start sniplite.exe again\n\t2- Right-click a pin and choose Settings",
-  "トレイアイコンを非表示にしました。設定を開く方法：\n\t1- sniplite.exe をもう一度起動する\n\t2- ピン留めを右クリックして設定を開く",
-  "트레이 아이콘을 숨겼습니다. 설정을 여는 방법:\n\t1- sniplite.exe를 다시 실행\n\t2- 고정 이미지를 마우스 오른쪽 버튼으로 클릭하고 설정 선택",
-  "L'icône est masquée. Pour ouvrir les préférences :\n\t1- Relancez sniplite.exe\n\t2- Clic droit sur une épingle, puis Préférences",
-  "Das Tray-Symbol ist ausgeblendet. So öffnen Sie die Einstellungen:\n\t1- sniplite.exe erneut starten\n\t2- Rechtsklick auf einen Pin, dann Einstellungen",
-  "El icono está oculto. Para abrir los ajustes:\n\t1- Vuelve a iniciar sniplite.exe\n\t2- Clic derecho en una imagen fijada y elige Ajustes")
+  "托盘图标隐藏后，可在任意贴图界面右键贴图打开首选项。",
+  "隱藏系統匣圖示後，可在任意貼圖上按右鍵開啟偏好設定。",
+  "When the tray icon is hidden, right-click any pinned image to open Settings.",
+  "トレイアイコンを非表示にした後は、ピン留めした画像を右クリックして設定を開けます。",
+  "트레이 아이콘을 숨긴 뒤에는 고정한 이미지를 마우스 오른쪽 버튼으로 클릭해 설정을 열 수 있습니다.",
+  "Lorsque l’icône est masquée, faites un clic droit sur une image épinglée pour ouvrir les préférences.",
+  "Bei ausgeblendetem Tray-Symbol öffnen Sie die Einstellungen per Rechtsklick auf ein angeheftetes Bild.",
+  "Si ocultas el icono de la bandeja, haz clic derecho en cualquier imagen fijada para abrir los ajustes.")
 X(G_PIN_TOP,
   "贴图置顶", "貼圖置頂", "Keep pins on top", "ピンを常に手前に表示", "고정 이미지를 항상 위에",
   "Épingles toujours au premier plan", "Pins immer im Vordergrund", "Imágenes fijadas siempre visibles")
@@ -566,8 +594,7 @@ X(G_PIN_TEXT,
 X(G_LANG, "语言:", "語言:", "Language:", "言語:", "언어:", "Langue :", "Sprache:", "Idioma:")
 X(G_LANG_AUTO, "自动（%s）", "自動（%s）", "Auto (%s)", "自動（%s）", "자동 (%s)", "Auto (%s)", "Automatisch (%s)",
   "Automático (%s)")
-X(G_THEME, "工具栏主题:", "工具列主題:", "Toolbar theme:", "ツールバーのテーマ:", "도구 모음 테마:", "Thème de la barre :",
-  "Design der Leiste:", "Tema de la barra:")
+X(G_THEME, "外观主题", "外觀主題", "Theme", "テーマ", "테마", "Thème", "Design", "Tema")
 X(G_THEME_AUTO, "跟随系统", "跟隨系統", "Same as Windows", "Windows に合わせる", "Windows 설정 따름", "Comme Windows",
   "Wie Windows", "Como Windows")
 X(G_THEME_LIGHT, "浅色", "淺色", "Light", "ライト", "밝게", "Clair", "Hell", "Claro")
@@ -579,7 +606,7 @@ X(G_PATH, "路径:", "路徑:", "Path:", "パス:", "경로:", "Chemin :", "Pfad
 X(G_OPEN_DIR,
   "打开所在文件夹", "開啟資料夾", "Open folder", "フォルダーを開く", "폴더 열기", "Ouvrir le dossier",
   "Ordner öffnen", "Abrir carpeta")
-X(G_OPEN_INI, "打开", "開啟", "Open", "開く", "열기", "Ouvrir", "Öffnen", "Abrir")
+X(G_OPEN_INI, "打开配置文件", "開啟設定檔", "Open configuration file", "設定ファイルを開く", "설정 파일 열기", "Ouvrir le fichier de configuration", "Konfigurationsdatei öffnen", "Abrir archivo de configuración")
 X(DEFAULTS, "恢复默认", "還原預設值", "Reset", "既定に戻す", "기본값 복원", "Réinitialiser", "Zurücksetzen",
   "Restablecer")
 X(C_MODE, "截屏方式:", "截圖方式:", "Mode:", "方式:", "방식:", "Mode :", "Modus:", "Modo:")
@@ -615,27 +642,61 @@ X(C_DETECT_ELEMENTS,
   "窗口和界面元素", "視窗和介面元素", "Windows and UI elements", "ウィンドウと UI 要素", "창과 UI 요소",
   "Fenêtres et éléments d'interface", "Fenster und Oberflächenelemente", "Ventanas y elementos de interfaz")
 X(C_EXIT_ASK,
-  "退出截屏时提示", "結束截圖時提示", "Ask before leaving a capture", "キャプチャ終了時に確認する", "캡처를 종료할 때 확인",
-  "Demander avant de quitter une capture", "Vor dem Verlassen einer Aufnahme fragen",
-  "Preguntar antes de salir de una captura")
+  "退出截图时确认", "結束截圖時確認", "Confirm when leaving capture", "キャプチャ終了時に確認する", "캡처를 종료할 때 확인",
+  "Confirmer en quittant la capture", "Aufnahme nur nach Bestätigung verlassen",
+  "Confirmar al salir de la captura")
+X(C_EXIT_ASK_RIGHT,
+  "右键退出截图时确认", "按右鍵結束截圖時確認", "Confirm exit with a right click", "右クリックで終了するときに確認する",
+  "마우스 오른쪽 버튼으로 종료할 때 확인", "Confirmer la sortie par clic droit", "Beenden per Rechtsklick bestätigen",
+  "Confirmar al salir con el botón derecho")
+X(C_ASK_ALWAYS, "始终确认", "一律確認", "Always confirm", "常に確認", "항상 확인", "Toujours confirmer", "Immer bestätigen", "Confirmar siempre")
+X(C_ASK_ESC, "仅 Esc 确认", "僅 Esc 確認", "Esc only", "Esc のみ", "Esc만", "Échap uniquement", "Nur Esc", "Solo Esc")
+X(C_ASK_RIGHT, "仅右键确认", "僅右鍵確認", "Right click only", "右クリックのみ", "오른쪽 클릭만", "Clic droit uniquement", "Nur Rechtsklick", "Solo clic derecho")
+X(C_ASK_OFF, "关闭", "關閉", "Off", "オフ", "끔", "Désactivé", "Aus", "Desactivado")
 X(C_SAVE_DIR,
   "默认保存位置", "預設儲存位置", "Default save location", "既定の保存先", "기본 저장 위치",
   "Dossier d'enregistrement par défaut", "Standardspeicherort", "Carpeta de guardado predeterminada")
+X(C_REC_DIR,
+  "录屏保存位置", "錄影儲存位置", "Recording save location", "録画の保存先", "녹화 저장 위치",
+  "Dossier des enregistrements", "Speicherort für Aufnahmen", "Carpeta de grabaciones")
+X(C_REC_SAME,
+  "（同默认保存位置）", "（同預設儲存位置）", "(same as the default)", "（既定の保存先と同じ）",
+  "(기본 저장 위치와 같음)", "(comme le dossier par défaut)", "(wie der Standardspeicherort)",
+  "(igual que la carpeta predeterminada)")
 X(C_CHANGE, "更改…", "變更…", "Change…", "変更…", "변경…", "Changer…", "Ändern…", "Cambiar…")
 X(C_NAME, "文件名格式:", "檔案名稱格式:", "File name format:", "ファイル名の形式:", "파일 이름 형식:", "Format du nom :",
   "Dateinamenformat:", "Formato del nombre:")
+X(C_APP_NAME, "文件名前加上:", "檔案名稱前加上:", "Start the file name with:", "ファイル名の先頭に付ける:",
+  "파일 이름 앞에 붙이기:", "Commencer le nom du fichier par :", "Dateinamen beginnen mit:",
+  "Empezar el nombre del archivo con:")
+/* what goes there, in the order of Config.app_title */
+X(C_APP_PROGRAM, "程序名", "程式名稱", "the program's name", "プログラム名", "프로그램 이름", "le nom du programme",
+  "dem Programmnamen", "el nombre del programa")
+X(C_APP_TITLE, "窗口标题", "視窗標題", "the window's title", "ウィンドウのタイトル", "창 제목", "le titre de la fenêtre",
+  "dem Fenstertitel", "el título de la ventana")
 X(C_ALSO_SAVE,
-  "截图时同时保存文件", "截圖時同時儲存檔案", "Also save each capture as a file", "キャプチャ時にファイルにも保存する",
-  "캡처할 때 파일로도 저장", "Enregistrer aussi chaque capture dans un fichier",
-  "Aufnahmen zusätzlich als Datei speichern", "Guardar también cada captura en un archivo")
+  "复制或贴图时同时保存", "複製或貼圖時同時儲存", "Save a file when copying or pinning", "コピーやピン留め時にも保存する",
+  "복사하거나 고정할 때 파일로도 저장", "Enregistrer aussi lors de la copie ou de l'épinglage",
+  "Beim Kopieren oder Anheften auch speichern", "Guardar también al copiar o fijar")
 /* the question itself (main.c): its text, its box, its button */
 X(LEAVE_ASK,
   "确认退出本次截屏？", "確定要結束這次截圖嗎？", "Leave this capture?", "このキャプチャを終了しますか？", "이 캡처를 종료할까요?",
   "Quitter cette capture ?", "Diese Aufnahme verlassen?", "¿Salir de esta captura?")
-X(LEAVE_KEEP, "退出时提示", "結束時提示", "Ask when leaving", "終了時に確認する", "종료할 때 확인", "Demander en quittant",
-  "Beim Verlassen fragen", "Preguntar al salir")
+X(LEAVE_KEEP, "下次按 Esc 退出时确认", "下次按 Esc 結束時確認", "Confirm next time I exit with Esc", "次回 Esc で終了するときに確認する",
+  "다음에 Esc로 종료할 때 확인", "Confirmer la prochaine fois avec Échap", "Beim nächsten Beenden mit Esc nachfragen", "Confirmar la próxima vez que salga con Esc")
 X(LEAVE_YES, "退出", "結束", "Leave", "終了", "종료", "Quitter", "Verlassen", "Salir")
+X(LEAVE_STAY, "继续截图", "繼續截圖", "Keep capturing", "撮影を続ける", "캡처 계속", "Continuer la capture",
+  "Aufnahme fortsetzen", "Seguir capturando")
+X(LEAVE_EDIT_STAY, "继续编辑", "繼續編輯", "Keep editing", "編集を続ける", "편집 계속", "Continuer la retouche",
+  "Weiter bearbeiten", "Seguir editando")
+X(LEAVE_EDIT_ASK, "退出编辑并放弃本次修改？", "退出編輯並捨棄這次修改？", "Discard changes and leave the editor?",
+  "今回の変更を破棄して編集を終了しますか？", "변경 사항을 버리고 편집을 종료할까요?",
+  "Abandonner les modifications et quitter la retouche ?", "Änderungen verwerfen und den Editor schließen?",
+  "¿Descartar los cambios y salir del editor?")
 X(H_CAPTURE, "截屏:", "截圖:", "Capture:", "キャプチャ:", "캡처:", "Capturer :", "Aufnehmen:", "Capturar:")
+X(H_COPY,
+  "截屏并自动复制:", "截圖並自動複製:", "Capture and copy:", "キャプチャしてコピー:", "캡처 후 자동 복사:",
+  "Capturer et copier :", "Aufnahme kopieren:", "Capturar y copiar:")
 X(H_QUICK, "快速截屏:", "快速截圖:", "Quick capture:", "クイック撮影:", "빠른 캡처:", "Capture rapide :", "Schnellaufnahme:",
   "Captura rápida:")
 X(H_PIN, "贴图:", "貼圖:", "Pin:", "ピン留め:", "고정:", "Épingler :", "Anheften:", "Fijar:")
@@ -645,14 +706,21 @@ X(H_TOGGLE,
 X(H_OCR, "识别文字:", "辨識文字:", "Read text:", "文字認識:", "텍스트 인식:", "Lire le texte :", "Text erkennen:", "Leer texto:")
 X(H_OCRCOPY, "复制文字:", "複製文字:", "Copy text:", "文字コピー:", "텍스트 복사:", "Copier le texte :", "Text kopieren:",
   "Copiar texto:")
+X(H_PICK, "取色器:", "取色器:", "Color picker:", "カラーピッカー:", "색상 추출:", "Pipette :", "Farbwähler:",
+  "Cuentagotas:")
+X(H_RECORD, "录屏:", "螢幕錄影:", "Screen recording:", "画面録画:", "화면 녹화:", "Filmer l'écran :",
+  "Bildschirmaufnahme:", "Grabar pantalla:")
+X(H_WINDOW, "快存当前窗口", "快存目前視窗", "Save active window", "現在の窓を保存", "활성 창 저장",
+  "Sauver la fenêtre", "Aktives Fenster", "Guardar ventana")
+X(H_LONG, "长截图", "長截圖", "Scrolling capture", "スクロールキャプチャ", "스크롤 캡처", "Capture défilante", "Scrollaufnahme", "Captura con desplazamiento")
 X(H_HINT,
-  "单击输入框后按下新的快捷键，Backspace 清除。", "點一下輸入框後按下新的快速鍵，Backspace 清除。",
-  "Click a field, then press the new keys. Backspace clears it.",
-  "入力欄をクリックして新しいキーを押します。Backspace で解除。",
-  "입력란을 클릭하고 새 단축키를 누르세요. Backspace로 지웁니다.",
-  "Cliquez sur un champ, puis tapez le raccourci. Retour arrière l'efface.",
-  "Feld anklicken, dann die neuen Tasten drücken. Die Rücktaste löscht.",
-  "Haz clic en un campo y pulsa las teclas. Retroceso lo borra.")
+  "点击或按 Enter 录入，Esc 或 Backspace 清除。", "點選或按 Enter 輸入，Esc 或 Backspace 清除。",
+  "Click or press Enter to record. Esc or Backspace clears the shortcut.",
+  "クリックか Enter で入力。Esc または Backspace で解除。",
+  "클릭 또는 Enter로 입력, Esc 또는 Backspace로 해제.",
+  "Clic ou Entrée pour saisir. Échap ou Retour arrière efface le raccourci.",
+  "Klick oder Eingabe zum Erfassen. Esc oder Rücktaste löscht die Belegung.",
+  "Clic o Intro para grabar. Esc o Retroceso borra el atajo.")
 X(H_FULLSCREEN,
   "全屏程序（如游戏）在前台时让出快捷键", "全螢幕程式（如遊戲）在前景時讓出快速鍵", "Leave the hotkeys to full-screen apps (like games)",
   "全画面のアプリ（ゲームなど）にホットキーを譲る", "전체 화면 앱(게임 등)에 단축키 양보",
@@ -661,23 +729,6 @@ X(H_FULLSCREEN,
 X(H_APPS,
   "让出快捷键的程序:", "讓出快速鍵的程式:", "Leave the hotkeys to:", "ホットキーを譲るアプリ:", "단축키를 양보할 앱:",
   "Laisser les raccourcis à :", "Tastenkürzel überlassen:", "Ceder los atajos a:")
-X(H_APPS_BTN, "管理", "管理", "Manage", "管理", "관리", "Gérer", "Verwalten", "Gestionar")
-/* the window that lists them, and the one that takes them as text */
-X(APPS_TITLE,
-  "让出快捷键的程序", "讓出快速鍵的程式", "Apps the hotkeys are left to", "ホットキーを譲るアプリ",
-  "단축키를 양보할 앱", "Applis auxquelles laisser les raccourcis", "Apps, denen die Tastenkürzel überlassen werden",
-  "Apps a las que ceder los atajos")
-X(APPS_NEW, "新建(&N)", "新增(&N)", "&New", "新規(&N)", "새로 만들기(&N)", "&Nouveau", "&Neu", "&Nuevo")
-X(APPS_EDIT, "编辑(&E)", "編輯(&E)", "&Edit", "編集(&E)", "편집(&E)", "&Modifier", "&Bearbeiten", "&Editar")
-X(APPS_BROWSE, "浏览(&B)…", "瀏覽(&B)…", "&Browse…", "参照(&B)…", "찾아보기(&B)…", "Pa&rcourir…", "Durc&hsuchen…",
-  "E&xaminar…")
-X(APPS_DELETE, "删除(&D)", "刪除(&D)", "&Delete", "削除(&D)", "삭제(&D)", "&Supprimer", "&Löschen", "E&liminar")
-X(APPS_TEXT, "编辑文本(&T)…", "編輯文字(&T)…", "Edit &text…", "テキストを編集(&T)…", "텍스트 편집(&T)…",
-  "Modifier le &texte…", "&Text bearbeiten…", "Editar &texto…")
-X(APPS_TEXT_LABEL,
-  "程序的文件名，用 | 隔开:", "程式的檔案名稱，以 | 隔開:", "File names of the apps, with | between them:",
-  "アプリのファイル名（| で区切る）:", "앱 파일 이름 (|로 구분):", "Noms de fichier des applis, séparés par | :",
-  "Dateinamen der Apps, getrennt durch |:", "Nombres de archivo de las apps, separados por |:")
 X(APPS_FILTER, "程序 (*.exe)", "程式 (*.exe)", "Programs (*.exe)", "プログラム (*.exe)", "프로그램 (*.exe)",
   "Programmes (*.exe)", "Programme (*.exe)", "Programas (*.exe)")
 X(H_BUILTIN, "内置快捷键", "內建快速鍵", "Shortcuts", "ショートカット", "단축키 목록", "Aide-mémoire",
@@ -712,6 +763,9 @@ X(SC_G_PIN, "贴图", "貼圖", "Pins", "ピン留め", "고정", "Épingles", "
 X(SC_G_TIPS, "小技巧", "小技巧", "Tips", "ヒント", "팁", "Astuces", "Tipps", "Trucos")
 X(SC_START, "开始截图", "開始截圖", "Start a capture", "キャプチャ開始", "캡처 시작", "Lancer une capture",
   "Aufnahme starten", "Capturar")
+X(SC_COPY_HK,
+  "截屏并自动复制", "截圖並自動複製", "Capture and copy", "キャプチャしてコピー", "캡처 후 자동 복사",
+  "Capturer et copier", "Aufnehmen & kopieren", "Capturar y copiar")
 X(SC_QUICK,
   "全屏截图并保存", "全螢幕截圖並儲存", "Save the whole screen", "全画面を保存", "전체 화면 저장",
   "Enregistrer tout l'écran", "Ganzen Bildschirm speichern", "Guardar toda la pantalla")
@@ -726,6 +780,10 @@ X(SC_OCR, "识别文字", "辨識文字", "Recognize text", "文字を読み取�
   "Reconocer texto")
 X(SC_LONG, "长截图", "長截圖", "Scrolling capture", "スクロールキャプチャ", "스크롤 캡처", "Capture défilante", "Scrollaufnahme",
   "Captura con desplazamiento")
+X(SC_REC, "录屏", "螢幕錄影", "Screen recording", "画面録画", "화면 녹화", "Enregistrement d'écran",
+  "Bildschirmaufnahme", "Grabar pantalla")
+X(SC_GIF, "录制 GIF", "錄製 GIF", "Record GIF", "GIF 録画", "GIF 녹화", "Enregistrer en GIF",
+  "GIF aufnehmen", "Grabar GIF")
 X(SC_CANCEL, "退出", "取消", "Cancel", "キャンセル", "취소", "Quitter", "Abbrechen", "Cancelar")
 X(SC_UNDO, "撤销", "復原", "Undo", "元に戻す", "실행 취소", "Annuler", "Rückgängig", "Deshacer")
 X(SC_PIN_CLIP,
@@ -743,6 +801,14 @@ X(SC_NUDGE10, "挪十个像素", "移動十個像素", "Move by ten pixels", "10
   "Déplacer de dix pixels", "Um 10 Pixel verschieben", "Mover diez píxeles")
 X(SC_COLOR, "取颜色", "取色", "Pick a color", "色を取得", "색상 추출", "Prélever une couleur", "Farbe kopieren",
   "Copiar el color")
+X(SC_SIZE, "选区位置和大小", "選取範圍位置和大小", "Selection position and size", "選択範囲の位置とサイズ",
+  "선택 영역 위치와 크기", "Position et taille de la sélection", "Position und Größe der Auswahl",
+  "Posición y tamaño de la selección")
+X(SZ_POS, "位置", "位置", "Position", "位置", "위치", "Position", "Position", "Posición")
+X(SZ_SIZE, "大小", "大小", "Size", "サイズ", "크기", "Taille", "Größe", "Tamaño")
+X(SZ_PRESET, "预设", "預設", "Preset", "プリセット", "프리셋", "Préréglage", "Vorgabe", "Predefinido")
+X(SC_PICKER, "打开取色器", "開啟取色器", "Open the color picker", "カラーピッカーを開く", "색상 추출 열기",
+  "Ouvrir la pipette", "Farbwähler öffnen", "Abrir el cuentagotas")
 X(K_CLICK, "单击", "點一下", "Click", "クリック", "클릭", "Clic", "Klick", "Clic")
 X(K_ENTER_DBL,
   "Enter 或 双击", "Enter 或 點兩下", "Enter or double-click", "Enter またはダブルクリック", "Enter 또는 더블클릭",
@@ -832,10 +898,14 @@ X(UNINST_CONFIRM,
   "Désinstaller sniplite ?\nLe programme, ses réglages et ses raccourcis seront supprimés.",
   "sniplite deinstallieren?\nProgramm, Einstellungen und Verknüpfungen werden entfernt.",
   "¿Desinstalar sniplite?\nSe eliminarán el programa, sus ajustes y sus accesos directos.")
-X(UNINST_DONE,
-  "sniplite 已卸载。", "sniplite 已解除安裝。", "sniplite was uninstalled.",
-  "sniplite をアンインストールしました。", "sniplite가 제거되었습니다.", "sniplite a été désinstallé.",
-  "sniplite wurde deinstalliert.", "sniplite se ha desinstalado.")
+X(UNINST_FAILED,
+  "无法完成卸载。请关闭 sniplite 后重试。", "無法完成解除安裝。請關閉 sniplite 後再試。",
+  "Uninstall could not finish. Close sniplite and try again.",
+  "アンインストールできませんでした。sniplite を終了してからやり直してください。",
+  "제거를 완료하지 못했습니다. sniplite를 닫은 후 다시 시도하세요.",
+  "La désinstallation a échoué. Fermez sniplite et réessayez.",
+  "Die Deinstallation konnte nicht abgeschlossen werden. Schließen Sie sniplite und versuchen Sie es erneut.",
+  "No se pudo completar la desinstalación. Cierra sniplite e inténtalo de nuevo.")
 
 /* ---- the comments at the top of sniplite.ini (config.c) ---- */
 X(INI_1,
@@ -885,6 +955,7 @@ X(TIP_TOOL9, "序号  Ctrl+9", "序號  Ctrl+9", "Number  Ctrl+9", "番号  Ctrl
   "Nummer  Ctrl+9", "Número  Ctrl+9")
 X(TIP_TOOL10, "聚光灯", "聚光燈", "Spotlight", "スポットライト", "스포트라이트", "Projecteur", "Spotlight", "Foco")
 X(TIP_TOOL11, "放大镜", "放大鏡", "Magnifier", "拡大鏡", "돋보기", "Loupe", "Lupe", "Lupa")
+X(TIP_TOOL12, "五角星", "五角星", "Star", "星形", "별", "Étoile", "Stern", "Estrella")
 X(TIP_UNDO, "撤销  Ctrl+Z", "復原  Ctrl+Z", "Undo  Ctrl+Z", "元に戻す  Ctrl+Z", "실행 취소  Ctrl+Z",
   "Annuler  Ctrl+Z", "Rückgängig  Ctrl+Z", "Deshacer  Ctrl+Z")
 X(TIP_REDO, "重做  Ctrl+Y", "重做  Ctrl+Y", "Redo  Ctrl+Y", "やり直し  Ctrl+Y", "다시 실행  Ctrl+Y",
@@ -913,6 +984,10 @@ X(TIP_FRONT, "置于顶层", "移到最上層", "Bring to front", "最前面へ�
   "In den Vordergrund", "Traer al frente")
 X(TIP_BACK, "置于底层", "移到最下層", "Send to back", "最背面へ移動", "맨 뒤로 보내기", "Mettre à l'arrière-plan",
   "In den Hintergrund", "Enviar al fondo")
+X(TIP_REC, "录屏  Ctrl+Shift+R", "螢幕錄影  Ctrl+Shift+R", "Record  Ctrl+Shift+R", "画面録画  Ctrl+Shift+R", "화면 녹화  Ctrl+Shift+R",
+  "Enregistrer l'écran  Ctrl+Shift+R", "Bildschirm aufnehmen  Ctrl+Shift+R", "Grabar pantalla  Ctrl+Shift+R")
+X(TIP_GIF, "录制 GIF  Ctrl+Shift+G", "錄製 GIF  Ctrl+Shift+G", "Record GIF  Ctrl+Shift+G", "GIF 録画  Ctrl+Shift+G", "GIF 녹화  Ctrl+Shift+G",
+  "Enregistrer en GIF  Ctrl+Shift+G", "GIF aufnehmen  Ctrl+Shift+G", "Grabar GIF  Ctrl+Shift+G")
 /* the three sizes */
 X(TIP_SIZE0, "细  (滚轮调节)", "細  (滾輪調整)", "Thin  (wheel to change)", "細い  (ホイールで調整)",
   "가늘게  (휠로 조절)", "Fin  (molette pour changer)", "Dünn  (Mausrad zum Ändern)", "Fino  (rueda para cambiar)")
@@ -923,28 +998,92 @@ X(TIP_SIZE2, "粗  (滚轮调节)", "粗  (滾輪調整)", "Thick  (wheel to cha
   "굵게  (휠로 조절)", "Épais  (molette pour changer)", "Dick  (Mausrad zum Ändern)",
   "Grueso  (rueda para cambiar)")
 /* the magnifier's three sizes: its factors, the same in every language */
-X(TIP_ZOOM2, "×2", "×2", "×2", "×2", "×2", "×2", "×2", "×2")
-X(TIP_ZOOM3, "×3", "×3", "×3", "×3", "×3", "×3", "×3", "×3")
-X(TIP_ZOOM4, "×4", "×4", "×4", "×4", "×4", "×4", "×4", "×4")
-/* the eight colors in the order of the swatches */
-X(COLOR_RED, "红色", "紅色", "Red", "赤", "빨강", "Rouge", "Rot", "Rojo")
-X(COLOR_ORANGE, "橙色", "橙色", "Orange", "オレンジ", "주황", "Orange", "Orange", "Naranja")
-X(COLOR_YELLOW, "黄色", "黃色", "Yellow", "黄", "노랑", "Jaune", "Gelb", "Amarillo")
-X(COLOR_GREEN, "绿色", "綠色", "Green", "緑", "초록", "Vert", "Grün", "Verde")
-X(COLOR_BLUE, "蓝色", "藍色", "Blue", "青", "파랑", "Bleu", "Blau", "Azul")
-X(COLOR_PURPLE, "紫色", "紫色", "Purple", "紫", "보라", "Violet", "Violett", "Morado")
-X(COLOR_BLACK, "黑色", "黑色", "Black", "黒", "검정", "Noir", "Schwarz", "Negro")
-X(COLOR_WHITE, "白色", "白色", "White", "白", "흰색", "Blanc", "Weiß", "Blanco")
+X(LENS_SPACE_SHORT, "空间不足", "空間不足", "No room", "空きなし", "공간 부족", "Pas de place", "Kein Platz", "Sin espacio")
+X(LENS_SPACE, "放大图空间不足", "放大圖空間不足", "No room for magnified view", "拡大表示のスペースが足りません", "확대할 공간이 부족합니다", "Pas de place pour la loupe", "Kein Platz für die Lupe", "Sin espacio para la lupa")
+X(COLOR_SLOT_TIP, "#%06X  右键改色", "#%06X  右鍵改色", "#%06X  Right-click to edit", "#%06X  右クリックで色を変更", "#%06X  우클릭으로 색 변경", "#%06X  Clic droit pour modifier", "#%06X  Rechtsklick zum Ändern", "#%06X  Clic derecho para editar")
+X(COLOR_SAMPLE_NEEDS_SLOT, "先选择一个色格", "先選擇一個色格", "Select a swatch first", "先に色を選択してください", "먼저 색칸을 선택하세요", "Sélectionnez d’abord une case", "Zuerst ein Farbfeld wählen", "Selecciona primero una casilla")
+X(COLOR_SAMPLE, "取色到当前色格（Esc 或右键取消）", "取色到目前色格（Esc 或右鍵取消）", "Pick for selected swatch (Esc or right-click to cancel)", "選択中の色に採取（Esc または右クリックで取消）", "선택한 색칸에 담기 (Esc 또는 우클릭으로 취소)", "Prélever pour la case choisie (Échap ou clic droit pour annuler)", "Farbe für gewähltes Feld aufnehmen (Esc oder Rechtsklick zum Abbrechen)", "Tomar color para la casilla elegida (Esc o clic derecho para cancelar)")
+X(SHAPE_OUTLINE, "空心", "空心", "Outline", "枠線", "윤곽선", "Contour", "Umriss", "Contorno")
+X(SHAPE_FILL, "实心填充", "實心填滿", "Solid fill", "塗りつぶし", "단색 채우기", "Remplissage uni", "Vollfüllung", "Relleno sólido")
+X(SHAPE_BORDERED, "描边填充（选择描边颜色）", "外框填滿（選擇外框色彩）", "Fill with border (choose border color)", "枠線付き塗りつぶし（枠線の色を選択）", "테두리와 채우기 (테두리 색 선택)", "Remplissage avec contour (choisir sa couleur)", "Füllung mit Rand (Randfarbe wählen)", "Relleno con borde (elegir color del borde)")
+X(MARKER_OPACITY, "荧光笔不透明度", "螢光筆不透明度", "Highlighter opacity", "蛍光ペンの不透明度", "형광펜 불투명도", "Opacité du surligneur", "Deckkraft des Textmarkers", "Opacidad del resaltador")
+X(TEXT_BOLD_TIP, "粗体", "粗體", "Bold", "太字", "굵게", "Gras", "Fett", "Negrita")
+X(TEXT_ITALIC_TIP, "斜体", "斜體", "Italic", "斜体", "기울임꼴", "Italique", "Kursiv", "Cursiva")
+X(TEXT_SHADOW_TIP, "文字阴影", "文字陰影", "Text shadow", "文字の影", "텍스트 그림자", "Ombre du texte", "Textschatten", "Sombra de texto")
+X(TOOL_OPTIONS, "选择工具", "選擇工具", "Choose tool", "ツールを選択", "도구 선택", "Choisir un outil", "Werkzeug wählen", "Elegir herramienta")
+X(ARROW_TAPER, "渐细箭头", "漸細箭頭", "Tapered arrow", "先細りの矢印", "꼬리가 가늘어지는 화살표", "Flèche effilée", "Pfeil mit verjüngtem Schaft", "Flecha de grosor variable")
+X(ARROW_EVEN, "等宽箭头", "等寬箭頭", "Uniform-width arrow", "軸が等幅の矢印", "일정한 굵기의 화살표", "Flèche à tige uniforme", "Pfeil mit gleichmäßigem Schaft", "Flecha de grosor uniforme")
+X(STROKE_SOLID, "实线", "實線", "Solid line", "実線", "실선", "Trait continu", "Durchgezogene Linie", "Línea continua")
+X(STROKE_DASH, "虚线", "虛線", "Dashed line", "破線", "파선", "Tirets", "Gestrichelte Linie", "Línea discontinua")
+X(STROKE_DOT, "点线", "點線", "Dotted line", "点線", "점선", "Pointillés", "Gepunktete Linie", "Línea de puntos")
 X(OV_SAVE_FAILED,
   "保存失败，请检查路径和权限。", "儲存失敗，請檢查路徑和權限。", "Save failed. Check the path and permissions.",
   "保存に失敗しました。パスと権限を確認してください。", "저장 실패. 경로와 권한을 확인하세요.",
   "Échec de l'enregistrement. Vérifiez le chemin et les droits.",
   "Speichern fehlgeschlagen. Pfad und Rechte prüfen.", "Error al guardar. Revisa la ruta y los permisos.")
+X(REC_SAVED, "录屏已保存", "螢幕錄影已儲存", "Recording saved", "録画を保存しました", "녹화 저장됨",
+  "Enregistrement sauvegardé", "Aufnahme gespeichert", "Grabación guardada")
+X(REC_FAILED, "录屏失败", "螢幕錄影失敗", "Recording failed", "録画に失敗しました", "녹화 실패",
+  "Échec de l'enregistrement", "Aufnahme fehlgeschlagen", "Error al grabar")
+X(REC_INTERRUPTED, "录屏中断，已保存片段", "螢幕錄影中斷，已儲存片段",
+  "Recording interrupted. Clip saved.", "録画が中断されました。ここまでを保存しました。",
+  "녹화가 중단되어 지금까지의 영상을 저장했습니다.", "Enregistrement interrompu. Extrait enregistré.",
+  "Aufnahme unterbrochen. Ausschnitt gespeichert.", "Grabación interrumpida. Se guardó el fragmento.")
+X(REC_BUSY, "正在录屏，请先停止", "正在錄影，請先停止", "Recording is already in progress",
+  "録画中です。先に停止してください", "녹화 중입니다. 먼저 중지하세요", "Un enregistrement est déjà en cours",
+  "Eine Aufnahme läuft bereits", "Ya se está grabando")
+X(REC_SAVING, "正在保存…", "正在儲存…", "Saving…", "保存中…", "저장 중…", "Enregistrement…",
+  "Wird gespeichert…", "Guardando…")
+X(REC_PAUSED, "已暂停", "已暫停", "Paused", "一時停止", "일시 정지", "En pause", "Pausiert", "En pausa")
+X(REC_TRAY_PAUSE, "暂停录屏", "暫停錄影", "Pause recording", "録画を一時停止", "녹화 일시 정지",
+  "Mettre l’enregistrement en pause", "Aufnahme pausieren", "Pausar la grabación")
+X(REC_TRAY_RESUME, "继续录屏", "繼續錄影", "Resume recording", "録画を再開", "녹화 재개",
+  "Reprendre l’enregistrement", "Aufnahme fortsetzen", "Reanudar la grabación")
+X(REC_TRAY_END, "结束录屏", "結束錄影", "Stop recording", "録画を終了", "녹화 종료",
+  "Arrêter l’enregistrement", "Aufnahme beenden", "Finalizar la grabación")
+X(REC_START, "开始录制  Enter", "開始錄影  Enter", "Start  Enter", "録画開始  Enter", "녹화 시작  Enter",
+  "Démarrer  Entrée", "Starten  Eingabe", "Iniciar  Intro")
+X(REC_CANCEL, "取消  Esc", "取消  Esc", "Cancel  Esc", "キャンセル  Esc", "취소  Esc", "Annuler  Échap",
+  "Abbrechen  Esc", "Cancelar  Esc")
+X(REC_STOP, "停止录制", "停止錄影", "Stop recording", "録画を停止", "녹화 중지", "Arrêter l'enregistrement",
+  "Aufnahme stoppen", "Detener grabación")
+X(REC_PAUSE, "暂停  Ctrl+Shift+P", "暫停  Ctrl+Shift+P", "Pause  Ctrl+Shift+P", "一時停止  Ctrl+Shift+P",
+  "일시 정지  Ctrl+Shift+P", "Pause  Ctrl+Shift+P", "Pause  Ctrl+Shift+P", "Pausar  Ctrl+Shift+P")
+X(REC_RESUME, "继续  Ctrl+Shift+P", "繼續  Ctrl+Shift+P", "Resume  Ctrl+Shift+P", "再開  Ctrl+Shift+P",
+  "재개  Ctrl+Shift+P", "Reprendre  Ctrl+Shift+P", "Fortsetzen  Ctrl+Shift+P", "Reanudar  Ctrl+Shift+P")
+X(REC_DISCARD, "放弃录制", "放棄錄影", "Discard recording", "録画を破棄", "녹화 버리기",
+  "Supprimer l'enregistrement", "Aufnahme verwerfen", "Descartar grabación")
+X(REC_CURSOR, "录制鼠标", "錄製游標", "Record cursor", "カーソルを録画", "커서 녹화", "Capturer le curseur",
+  "Cursor aufnehmen", "Grabar cursor")
+X(REC_CLICK_FX, "点击高亮", "點擊高亮", "Click highlight", "クリック強調", "클릭 강조", "Surligner les clics",
+  "Klick hervorheben", "Resaltar clics")
+X(REC_COUNTDOWN, "倒计时", "倒數計時", "Countdown", "カウントダウン", "카운트다운", "Compte à rebours",
+  "Countdown", "Cuenta atrás")
+X(REC_AUD_OFF, "无声", "無聲", "Off", "無音", "끔", "Muet", "Aus", "Sin audio")
+X(REC_AUD_SYS, "系统音", "系統音", "System", "システム", "시스템", "Système", "System", "Sistema")
+X(REC_AUD_MIC, "麦克风", "麥克風", "Mic", "マイク", "마이크", "Micro", "Mikro", "Micro")
+X(REC_AUD_BOTH, "全部", "全部", "Both", "両方", "모두", "Les deux", "Beide", "Ambos")
+X(REC_AUD_MISSING, "无法采集：%s　实际录音：%s", "無法擷取：%s　實際錄音：%s",
+  "Unavailable: %s   Recording audio: %s", "取得不可：%s　録音：%s", "사용 불가: %s   녹음: %s",
+  "Indisponible : %s   Audio enregistré : %s", "Nicht verfügbar: %s   Audioaufnahme: %s",
+  "No disponible: %s   Audio grabado: %s")
+X(REC_AUD_LOST, "音源中断：%s　当前录音：%s", "音源中斷：%s　目前錄音：%s", "Audio lost: %s   Now recording: %s",
+  "音声が中断：%s　現在の録音：%s", "음원 중단: %s   현재 녹음: %s", "Audio interrompu : %s   Audio restant : %s",
+  "Audio unterbrochen: %s   Verbleibend: %s", "Audio interrumpido: %s   Audio restante: %s")
+X(REC_AUD_PARTIAL, "%s（部分录音：%s）", "%s（部分錄音：%s）", "%s (partial audio: %s)", "%s（音声の一部のみ：%s）",
+  "%s (일부만 녹음: %s)", "%s (audio partiel : %s)", "%s (Teilaufnahme: %s)", "%s (audio parcial: %s)")
+X(REC_AUD_RESULT, "%s（音轨：%s）", "%s（音軌：%s）", "%s (audio: %s)", "%s（音声：%s）",
+  "%s (오디오: %s)", "%s (audio : %s)", "%s (Audio: %s)", "%s (audio: %s)")
+X(REC_MUTE, "静音", "靜音", "Mute", "ミュート", "음소거", "Couper le son", "Stummschalten", "Silenciar")
+X(REC_UNMUTE, "取消静音", "取消靜音", "Unmute", "ミュート解除", "음소거 해제", "Réactiver le son",
+  "Ton einschalten", "Activar audio")
 
 /* ---- pins (pin.c) ---- */
 X(PIN_OPACITY, "不透明度 %d%%", "不透明度 %d%%", "Opacity %d%%", "不透明度 %d%%", "불투명도 %d%%", "Opacité %d%%",
   "Deckkraft %d%%", "Opacidad %d%%")
 X(PIN_COPIED, "已复制", "已複製", "Copied", "コピーしました", "복사됨", "Copié", "Kopiert", "Copiado")
+X(PIN_COPY_FAILED, "复制失败", "複製失敗", "Copy failed", "コピーできません", "복사 실패", "Échec de la copie",
+  "Kopieren fehlgeschlagen", "No se pudo copiar")
 X(PIN_SAVED, "已保存", "已儲存", "Saved", "保存しました", "저장됨", "Enregistré", "Gespeichert", "Guardado")
 X(PIN_SAVE_FAILED, "保存失败", "儲存失敗", "Save failed", "保存できません", "저장 실패", "Échec", "Fehlgeschlagen",
   "Error al guardar")
@@ -1093,13 +1232,16 @@ X(PM_COPY, "复制", "複製", "Copy", "コピー", "복사", "Copier", "Kopiere
 X(PM_SAVE,
   "另存为...", "另存新檔...", "Save as...", "名前を付けて保存...",
   "다른 이름으로 저장...", "Enregistrer sous...", "Speichern unter...", "Guardar como...")
+X(PM_EDIT, "编辑图片", "編輯圖片", "Edit image", "画像を編集", "이미지 편집",
+  "Modifier l’image", "Bild bearbeiten", "Editar imagen")
 X(PM_RESET, "恢复原始大小", "原始大小", "Original size", "元のサイズに戻す", "원래 크기로", "Taille d'origine",
   "Originalgröße", "Tamaño original")
 X(PM_CLOSE, "关闭", "關閉", "Close", "閉じる", "닫기", "Fermer", "Schließen", "Cerrar")
 X(PM_OCR, "复制文字", "複製文字", "Copy text", "テキストをコピー", "텍스트 복사", "Copier le texte", "Text kopieren",
   "Copiar texto")
-X(PM_TOP_ALL, "置顶所有贴图", "置頂所有貼圖", "All pins on top", "すべてのピンを手前に表示", "모든 고정 이미지를 위에",
-  "Toutes les épingles au premier plan", "Alle Pins im Vordergrund", "Todas las imágenes siempre visibles")
+X(PM_TOP_ALL, "贴图默认置顶", "貼圖預設置頂", "Keep pins on top by default", "ピンを既定で手前に表示",
+  "기본적으로 고정 이미지를 위에", "Épingles au premier plan par défaut", "Pins standardmäßig im Vordergrund",
+  "Imágenes fijas encima por defecto")
 X(PM_TOP, "置顶这个贴图", "置頂這張貼圖", "This pin on top", "このピンを手前に表示", "이 고정 이미지를 위에",
   "Cette épingle au premier plan", "Diesen Pin im Vordergrund", "Esta imagen siempre visible")
 
@@ -1123,6 +1265,8 @@ X(OCR_COPY, "复制", "複製", "Copy", "コピー", "복사", "Copier", "Kopier
 X(OCR_TABLE, "表格", "表格", "Table", "表", "표", "Tableau", "Tabelle", "Tabla")
 
 /* ---- the long screenshot (scroll.c) ---- */
+X(LONG_EDIT, "编辑长截图", "編輯長截圖", "Edit long screenshot", "長いスクリーンショットを編集",
+  "긴 스크린샷 편집", "Modifier la capture longue", "Lange Aufnahme bearbeiten", "Editar captura larga")
 X(LONG_HINT, "滚动页面，自动拼接", "捲動頁面，自動拼接", "Scroll the page: it is stitched as you go", "ページをスクロールすると自動でつなぎます",
   "페이지를 스크롤하면 자동으로 이어 붙입니다", "Faites défiler la page : elle est assemblée au fur et à mesure",
   "Seite scrollen: sie wird laufend zusammengesetzt", "Desplaza la página: se va uniendo sola")
@@ -1182,5 +1326,75 @@ X(SAVE_FILTER,
   "Imagen PNG (*.png)|*.png|Imagen JPEG (*.jpg)|*.jpg;*.jpeg|Imagen BMP (*.bmp)|*.bmp|")
 X(SAVE_TITLE, "保存截图", "儲存截圖", "Save the capture", "キャプチャを保存", "캡처 저장",
   "Enregistrer la capture", "Aufnahme speichern", "Guardar captura")
+
+/* ---- more of `capture --wait` (CAP_SEL): here at the end, so the numbers of the rows the capture uses stay ---- */
+X(CAP_TEXT,
+  "已识别文字\n", "已辨識文字\n", "Text recognized\n", "テキストを認識しました\n", "텍스트 인식됨\n",
+  "Texte reconnu\n", "Text erkannt\n", "Texto reconocido\n")
+X(CAP_LONG,
+  "长截图已结束\n", "長截圖已結束\n", "Long screenshot ended\n", "長いスクリーンショットを終了しました\n",
+  "긴 스크린샷 종료됨\n", "Capture longue terminée\n", "Lange Aufnahme beendet\n", "Captura larga terminada\n")
+X(CAP_CANCELLED,
+  "截图已取消\n", "截圖已取消\n", "Capture cancelled\n", "キャプチャをキャンセルしました\n", "캡처 취소됨\n",
+  "Capture annulée\n", "Aufnahme abgebrochen\n", "Captura cancelada\n")
+
+/* ---- preferences: opening sniplite for one capture (settings.c) ---- */
+X(G_OPEN_CAPTURE,
+  "打开即截图，截完退出", "開啟即截圖，截完結束", "Capture on opening, quit when done", "起動したらキャプチャし、終わったら終了",
+  "실행하면 캡처하고 끝나면 종료", "Capturer à l'ouverture, puis quitter", "Beim Öffnen aufnehmen, danach beenden",
+  "Capturar al abrir y luego salir")
+X(G_OPEN_CAPTURE_NOTE,
+  "打开 sniplite 就直接截图，截完（贴图也都关掉后）自动退出。\n开机启动的 sniplite 仍然驻留托盘。\n按住 Shift 打开 sniplite 进入首选项。",
+  "開啟 sniplite 就直接截圖，截完（貼圖也都關閉後）自動結束。\n開機啟動的 sniplite 仍然常駐系統匣。\n按住 Shift 開啟 sniplite 進入偏好設定。",
+  "Opening sniplite now starts a capture; it quits when the capture is done and its pins are closed.\n"
+  "Started with Windows, it still stays in the tray.\nHold Shift while opening sniplite for Settings.",
+  "sniplite を起動するとすぐキャプチャし、終わると（ピンもすべて閉じたら）終了します。\n"
+  "Windows 起動時に実行された sniplite はトレイに残ります。\nShift を押しながら起動すると設定が開きます。",
+  "sniplite를 실행하면 바로 캡처하고, 끝나면(고정 이미지도 모두 닫으면) 종료합니다.\n"
+  "Windows 시작 시 실행된 sniplite는 트레이에 남습니다.\nShift를 누른 채 실행하면 설정이 열립니다.",
+  "Ouvrir sniplite lance une capture ; il se ferme une fois la capture finie et ses épingles fermées.\n"
+  "Lancé au démarrage, il reste dans la zone de notification.\nMaintenez Maj en ouvrant sniplite pour les préférences.",
+  "Beim Öffnen nimmt sniplite gleich auf und beendet sich, wenn die Aufnahme fertig und ihre Pins geschlossen sind.\n"
+  "Mit Windows gestartet, bleibt es im Tray.\nUmschalt beim Öffnen gedrückt halten: Einstellungen.",
+  "Abrir sniplite inicia una captura; se cierra al terminarla y cerrar sus imágenes fijadas.\n"
+  "Iniciado con Windows, sigue en la bandeja.\nMantén Mayús al abrir sniplite para los ajustes.")
+
+/* Additional toolbar, tray and settings text. Keep prior ranges contiguous. */
+X(TIP_MORE, "更多操作  Shift+F10", "更多操作  Shift+F10", "More actions  Shift+F10", "その他の操作  Shift+F10",
+  "추가 작업  Shift+F10", "Autres actions  Shift+F10", "Weitere Aktionen  Shift+F10", "Más acciones  Shift+F10")
+X(TRAY_CAPTURE_TOOLS, "截图工具", "截圖工具", "Capture tools", "キャプチャツール", "캡처 도구",
+  "Outils de capture", "Aufnahmewerkzeuge", "Herramientas de captura")
+X(TRAY_PINS, "贴图", "貼圖", "Pinned images", "ピン留め画像", "고정 이미지",
+  "Images épinglées", "Angeheftete Bilder", "Imágenes fijadas")
+X(TAB_ADVANCED, "高级", "進階", "Advanced", "詳細設定", "고급", "Avancé", "Erweitert", "Avanzado")
+X(SETTINGS_BACK, "返回高级", "返回進階", "Back to Advanced", "詳細設定に戻る", "고급으로 돌아가기",
+  "Retour aux options avancées", "Zurück zu Erweitert", "Volver a Avanzado")
+X(G_STARTUP_GROUP, "启动与托盘", "啟動與系統匣", "Startup and tray", "起動とトレイ", "시작 및 트레이",
+  "Démarrage et zone de notification", "Start und Infobereich", "Inicio y bandeja")
+X(G_PINS_GROUP, "贴图", "貼圖", "Pinned images", "ピン留め画像", "고정 이미지",
+  "Images épinglées", "Angeheftete Bilder", "Imágenes fijadas")
+X(C_FILES_GROUP, "保存", "儲存", "Saving", "保存", "저장", "Enregistrement", "Speichern", "Guardado")
+X(SETTINGS_SAVE_FAILED, "无法保存设置。请确认配置文件可以写入。", "無法儲存設定。請確認設定檔可寫入。",
+  "Could not save settings. Check that the settings file is writable.",
+  "設定を保存できません。設定ファイルに書き込めるか確認してください。",
+  "설정을 저장할 수 없습니다. 설정 파일에 쓰기 가능한지 확인하세요.",
+  "Impossible d'enregistrer les préférences. Vérifiez que le fichier est accessible en écriture.",
+  "Einstellungen konnten nicht gespeichert werden. Prüfen Sie den Schreibzugriff auf die Datei.",
+  "No se pudieron guardar los ajustes. Comprueba que el archivo permite escritura.")
+X(H_CLEAR, "清除快捷键", "清除快速鍵", "Clear shortcut", "ショートカットを解除", "단축키 지우기",
+  "Effacer le raccourci", "Tastenkürzel löschen", "Borrar atajo")
+X(SC_MORE, "更多操作", "更多操作", "More actions", "その他の操作", "추가 작업", "Autres actions",
+  "Weitere Aktionen", "Más acciones")
+X(SC_TOOLBAR_FOCUS, "移动工具栏焦点", "移動工具列焦點", "Move toolbar focus", "ツールバーのフォーカスを移動",
+  "도구 모음 포커스 이동", "Déplacer le focus de la barre", "Fokus in der Werkzeugleiste", "Mover foco en la barra")
+X(SC_TOOLBAR_ACTIVATE, "执行焦点按钮", "執行焦點按鈕", "Activate focused button", "フォーカス中のボタンを実行",
+  "포커스에 있는 버튼 실행", "Activer le bouton ciblé", "Fokussierte Schaltfläche auslösen", "Activar botón enfocado")
+X(SC_PIN_EDIT, "编辑贴图", "編輯貼圖", "Edit pinned image", "ピン留め画像を編集", "고정 이미지 편집",
+  "Modifier l’image épinglée", "Angeheftetes Bild bearbeiten", "Editar imagen fijada")
+X(K_SPACE, "空格", "空白鍵", "Space", "Space", "Space", "Espace", "Leertaste", "Espacio")
+X(K_ENTER_SPACE, "Enter 或空格", "Enter 或空白鍵", "Enter or Space", "Enter または Space", "Enter 또는 Space",
+  "Entrée ou Espace", "Eingabe oder Leertaste", "Intro o Espacio")
+
+#include "pref_text.inc"
 
 #endif

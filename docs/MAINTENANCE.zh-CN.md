@@ -20,13 +20,14 @@ $snipBin = Join-Path (Get-Location) 'build\toolchains\w64devkit-2.11.0\w64devkit
 $env:PATH = "$snipBin;$env:PATH"
 gcc --version
 windres --version
+# 如 NSIS 3 不在 PATH 或默认安装位置，先将 MAKENSIS 指向 makensis.exe。
 cmd.exe /d /c build.bat
 if ($LASTEXITCODE -ne 0) { throw 'sniplite 构建失败' }
 & .\build\sniplite.com version
 Get-FileHash -Algorithm SHA256 .\build\sniplite_win_setup_amd64.exe
 ```
 
-全新克隆可安装 [w64devkit](https://github.com/skeeto/w64devkit) 或使用已有的 MinGW-w64，并把 `$snipBin` 指向对应 `bin`。运行 [build.bat](../build.bat) 会生成 `build/sniplite.exe`、`build/sniplite.com` 和 `build/sniplite_win_setup_amd64.exe`。安装包内嵌前两个文件。生成带 OCR 的便携包时，先按 [pack.bat](../pack.bat) 的清单准备 `build/ocr` 的模型和运行库，再运行该脚本。
+全新克隆可安装 [w64devkit](https://github.com/skeeto/w64devkit) 或使用已有的 MinGW-w64，并把 `$snipBin` 指向对应 `bin`。安装包构建需要 [NSIS 3 Unicode](https://nsis.sourceforge.io/)。可在当前终端设置 `MAKENSIS` 指向便携版的 `makensis.exe`。运行 [build.bat](../build.bat) 会生成 `build/sniplite.exe`、`build/sniplite.com` 和 `build/sniplite_win_setup_amd64.exe`。安装包内嵌程序、命令行和 NSIS 卸载程序。生成带 OCR 的便携包时，先按 [pack.bat](../pack.bat) 的清单准备 `build/ocr` 的模型和运行库，再运行该脚本。
 
 ## 发布和升级
 
@@ -36,7 +37,7 @@ Get-FileHash -Algorithm SHA256 .\build\sniplite_win_setup_amd64.exe
 
 - 软件更新仓库由 [src/update.h](../src/update.h) 的 `UPDATE_REPO` 指定。当前为 `Warlock0805/sniplite`。
 - OCR 模块和运行库由 [src/ocr_get.c](../src/ocr_get.c) 指向上游 `ocr-2`，使用代码里固定的校验值。
-- 升级验证使用隔离目录，检查程序能启动、`sniplite.ini` 原样保留、OCR 文件和开机启动项仍在。模拟程序文件被占用，检查旧版能回滚并重启。用户配置 `sniplite.ini` 和未关闭贴图缓存 `sniplite.pins` 都在可执行文件旁。
+- 升级验证使用隔离目录，检查程序能启动、`sniplite.ini` 原样保留、OCR 文件和开机启动项仍在。模拟程序文件被占用，检查旧版能回滚并重启。`sniplite.ini` 默认在可执行文件旁，也可以在首选项中另选位置。未关闭的贴图缓存 `sniplite.pins` 与可执行文件相邻。
 
 ### 已发布基线
 

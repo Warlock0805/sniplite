@@ -30,6 +30,7 @@
 #define W_CAND_POS 8
 #define W_CAND_AREA 16
 #define W_CAND_BYTES 32
+#define OV_TE_PENDING (OV_TE_CARET_OFF + 2) /* unused aligned word in the text-state padding */
 
 #define OV(f) [rip + O + f]
 
@@ -240,18 +241,61 @@
         addss \d, \t
 .endm
 
-/* text_box(rcx, te.buf, te.len, te.pos, te.px, rsp + c, rsp + lh) */
-.macro TEXTBOX_TE c, lh
+/* text_box(rcx, te.buf, r8d, te.pos, te.px | (font_style << 16), rsp + c, rsp + lh) */
+.macro TEXTBOX_N c, lh
         mov rdx, qword ptr OV(OV_TE_BUF)
-        mov r8d, dword ptr OV(OV_TE_LEN)
         mov r9, qword ptr OV(OV_TE_POS)
-        mov eax, dword ptr OV(OV_TE_PX)
+        movzx eax, byte ptr OV(OV_TE_STYLE)
+        and eax, TEXT_FONT_MASK
+        shl eax, 16
+        or eax, dword ptr OV(OV_TE_PX)
         mov dword ptr [rsp + 32], eax
         lea rax, [rsp + \c]
         mov qword ptr [rsp + 40], rax
         lea rax, [rsp + \lh]
         mov qword ptr [rsp + 48], rax
         call text_box
+.endm
+
+/* the same for the characters before the caret: [rsp + c] is the caret's point */
+.macro TEXTBOX_TE c, lh
+        movzx r8d, word ptr OV(OV_TE_CARET)
+        TEXTBOX_N \c, \lh
+.endm
+
+/* r (64-bit, > 0) = the boundary before r in te.buf, a surrogate pair as one; clobbers t (32-bit), r11 */
+.macro TPREV r, t
+        mov r11, qword ptr OV(OV_TE_BUF)
+        dec \r
+        jz 97f
+        movzx \t, word ptr [r11 + \r*2]
+        and \t, 0xFC00
+        cmp \t, 0xDC00                  /* IS_LOW_SURROGATE */
+        jne 97f
+        movzx \t, word ptr [r11 + \r*2 - 2]
+        and \t, 0xFC00
+        cmp \t, 0xD800                  /* IS_HIGH_SURROGATE */
+        jne 97f
+        dec \r
+97:
+.endm
+
+/* r (64-bit, < n) = the boundary after r in te.buf, not beyond n (64-bit); clobbers t (32-bit), r11 */
+.macro TNEXT r, t, n
+        mov r11, qword ptr OV(OV_TE_BUF)
+        movzx \t, word ptr [r11 + \r*2]
+        inc \r
+        and \t, 0xFC00
+        cmp \t, 0xD800
+        jne 96f
+        cmp \r, \n
+        jae 96f
+        movzx \t, word ptr [r11 + \r*2]
+        and \t, 0xFC00
+        cmp \t, 0xDC00
+        jne 96f
+        inc \r
+96:
 .endm
 
 /* ---- the annotation list and its undo history ------------------------------------ */
@@ -400,46 +444,59 @@ FUNC ops_truncate
         ret
 ENDF
 
-/* bool op_push(int kind, int idx, Anno *a): records a step just done; *a (OP_DEL:
- * the removed annotation, OP_EDIT: the version before) is taken over, NULL for OP_ADD,
- * OP_FRONT and OP_BACK */
-FUNC op_push
+/* bool ops_reserve(void): make room for one undo entry without mutating history. */
+FUNC ops_reserve
         PUSHREG rbx
-        PUSHREG rsi
-        PUSHREG rdi
-        PUSHREG r12
-        ALLOC 40
+        ALLOC 32
         ENDPROLOG
-        mov ebx, ecx
-        mov esi, edx
-        mov rdi, r8
-        mov byte ptr OV(OV_NUDGING), 0
-        mov ecx, dword ptr OV(OV_NOPS)
-        cmp ecx, dword ptr OV(OV_NOPS_ALL)
-        jge .Lop_cap                    /* nothing to redo: ops_truncate would change nothing */
-        call ops_truncate
-.Lop_cap:
         mov eax, dword ptr OV(OV_NOPS)
         cmp eax, dword ptr OV(OV_OPS_CAP)
-        jne .Lop_room
-        lea r12d, [rax + rax]           /* cap = ops_cap ? ops_cap * 2 : 32 */
+        jb .Lor_ok
+        lea ebx, [rax + rax]            /* cap = ops_cap ? ops_cap * 2 : 32 */
         mov ecx, 32
         test eax, eax
-        cmovz r12d, ecx
-        movsxd rdx, r12d
+        cmovz ebx, ecx
+        movsxd rdx, ebx
         imul rdx, rdx, OPR_BYTES
         mov rcx, qword ptr OV(OV_OPS)
         call mem_grow
         test rax, rax
-        jnz .Lop_grown
+        jz .Lor_ret
+        mov qword ptr OV(OV_OPS), rax
+        mov dword ptr OV(OV_OPS_CAP), ebx
+.Lor_ok:
+        mov eax, 1
+.Lor_ret:
+        add rsp, 32
+        pop rbx
+        ret
+ENDF
+
+/* bool op_push(int kind, int idx, Anno *a): takes over *a (OP_DEL: the removed
+ * annotation, OP_EDIT: the version before), or NULL for OP_ADD, OP_FRONT and OP_BACK. */
+FUNC op_push
+        PUSHREG rbx
+        PUSHREG rsi
+        PUSHREG rdi
+        ALLOC 32
+        ENDPROLOG
+        mov ebx, ecx
+        mov esi, edx
+        mov rdi, r8
+        call ops_reserve
+        test al, al
+        jnz .Lop_record
         test rdi, rdi
         jz .Lop_ret                     /* false (eax = 0) */
         AFREE rdi
         xor eax, eax
         jmp .Lop_ret
-.Lop_grown:
-        mov qword ptr OV(OV_OPS), rax
-        mov dword ptr OV(OV_OPS_CAP), r12d
+.Lop_record:
+        mov byte ptr OV(OV_NUDGING), 0
+        mov ecx, dword ptr OV(OV_NOPS)
+        cmp ecx, dword ptr OV(OV_NOPS_ALL)
+        jge .Lop_room
+        call ops_truncate
 .Lop_room:
         movsxd rax, dword ptr OV(OV_NOPS)
         lea edx, [rax + 1]
@@ -459,8 +516,7 @@ FUNC op_push
 .Lop_true:
         mov eax, 1
 .Lop_ret:
-        add rsp, 40
-        pop r12
+        add rsp, 32
         pop rdi
         pop rsi
         pop rbx
@@ -528,6 +584,7 @@ FUNC annos_reset
         dec esi
         jnz .Lar_free
 .Lar_list:
+        mov byte ptr OV(OV_RECENT_BRUSH), 0
         mov dword ptr OV(OV_NANN), 0
         xor ecx, ecx
         call ops_truncate
@@ -549,6 +606,7 @@ ENDF
 /* void pick_clear(void): deselect, drawing the annotation back into the canvas */
 FUNC pick_clear
         ENDPROLOG
+        mov byte ptr OV(OV_RECENT_BRUSH), 0
         mov eax, dword ptr OV(OV_PICK)
         test eax, eax
         js .Lpc_ret
@@ -581,6 +639,7 @@ ENDF
 FUNC undo
         ALLOC 40
         ENDPROLOG
+        mov byte ptr OV(OV_RECENT_BRUSH), 0
         cmp byte ptr OV(OV_TE_ON), 0
         jne .Lun_ret
         cmp dword ptr OV(OV_DRAG), DR_NONE
@@ -608,6 +667,7 @@ ENDF
 FUNC redo
         ALLOC 40
         ENDPROLOG
+        mov byte ptr OV(OV_RECENT_BRUSH), 0
         cmp byte ptr OV(OV_TE_ON), 0
         jne .Lre_ret
         cmp dword ptr OV(OV_DRAG), DR_NONE
@@ -632,7 +692,7 @@ FUNC redo
         ret
 ENDF
 
-/* void commit_anno(Anno *a, bool pick): shapes stay picked after drawing */
+/* void commit_anno(Anno *a, int mode): pick a shape, or remember a brush for its type menu */
 FUNC commit_anno
         PUSHREG rbx
         PUSHREG rsi
@@ -641,6 +701,9 @@ FUNC commit_anno
         ENDPROLOG
         mov rbx, rcx
         movzx esi, dl
+        call ops_reserve
+        test al, al
+        jz .Lca_fail
         call pick_clear
         mov edi, dword ptr OV(OV_NANN)
         mov ecx, edi
@@ -652,12 +715,16 @@ FUNC commit_anno
         mov edx, edi
         xor r8d, r8d
         call op_push
+        cmp esi, COMMIT_RECENT_BRUSH
+        je .Lca_brush
         test esi, esi
         jz .Lca_top
         mov dword ptr OV(OV_PICK), edi
         inc dword ptr OV(OV_ACT_VER)
         call canvas_cover_pick
         jmp .Lca_ret
+.Lca_brush:
+        mov byte ptr OV(OV_RECENT_BRUSH), 1
 .Lca_top:
         add rsp, 32
         pop rdi
@@ -691,6 +758,9 @@ FUNC pick_delete
         mov ebx, dword ptr OV(OV_PICK)
         test ebx, ebx
         js .Lpd_ret
+        call ops_reserve
+        test al, al
+        jz .Lpd_ret
         mov dword ptr OV(OV_PICK), -1
         inc dword ptr OV(OV_ACT_VER)
         mov ecx, ebx
@@ -821,6 +891,19 @@ FUNC ove_hit
         mov ecx, dword ptr [rbx + AN_TOOL]
         cmp ecx, T_LAST
         ja .Lh_ret
+        lea eax, [rcx - T_RECT]
+        cmp eax, T_ELLIPSE - T_RECT
+        ja .Lh_outline
+        cmp dword ptr [rbx + AN_FILL], 0
+        je .Lh_outline
+.Lh_shape:
+        mov rcx, rbx
+        mov rdx, qword ptr [rsi + CX_PX]
+        mov r8d, dword ptr [rsi + CX_S4]
+        call ov_style_hit
+        movzx eax, al
+        jmp .Lh_ret
+.Lh_outline:
         mov rdi, qword ptr [rbx + AN_PT]        /* p0 */
         lea r12, [rdi + r8*8 - 8]               /* p1 */
         lea rdx, [rip + .Lh_tab]
@@ -855,6 +938,14 @@ FUNC ove_hit
         cmp eax, edx
         setge cl
         lea eax, [rcx + 1]
+        jmp .Lh_ret
+
+.Lh_lens:
+        mov rcx, rbx
+        mov rdx, qword ptr [rsi + CX_PX]
+        mov r8d, dword ptr [rsi + CX_S2]
+        call ov_lens_hit
+        movzx eax, al
         jmp .Lh_ret
 
 .Lh_mosaic:                                     /* in the rectangle inflated by S(2) */
@@ -1075,7 +1166,10 @@ FUNC ove_hit
         mov rdx, qword ptr [rbx + AN_TEXT]
         mov r8d, dword ptr [rbx + AN_NTEXT]
         mov r9, qword ptr [rdi]
-        mov eax, dword ptr [rbx + AN_SIZE]
+        mov eax, dword ptr [rbx + AN_NUM]
+        and eax, TEXT_FONT_MASK
+        shl eax, 16
+        or eax, dword ptr [rbx + AN_SIZE]
         mov dword ptr [rsp + 32], eax
         xor eax, eax
         mov qword ptr [rsp + 40], rax
@@ -1126,7 +1220,8 @@ ENDF
         .long .Lh_text - .Lh_tab
         .long .Lh_number - .Lh_tab
         .long .Lh_spot - .Lh_tab
-        .long .Lh_mosaic - .Lh_tab              /* T_LENS */
+        .long .Lh_lens - .Lh_tab
+        .long .Lh_shape - .Lh_tab
 
 /* bool anno_hit(const Anno *a, POINT p): is p on the visible part of a? Outlines
  * (rectangle, ellipse) only count near the stroke, a spotlight near its edge. */
@@ -1146,7 +1241,7 @@ ENDF
 /* int anno_at(POINT p): the topmost annotation under p, -1 none. Only the part
  * inside the selection is visible. A spotlight is taken by its inside only where no
  * other annotation is under p: what lies in it stays in reach. */
-FUNC anno_at
+HFUNC anno_at, 32
         PUSHREG rbx
         PUSHREG rsi
         ALLOC 88                        /* [80]: the topmost spotlight p is inside */
@@ -1398,7 +1493,14 @@ FUNC pick_body_has
         jl .Lpb_ret
         cmp r9d, dword ptr OV(OV_SEL + RC_B)
         jge .Lpb_ret
-        lea rcx, [rsp + 32]
+        cmp dword ptr [r8 + AN_TOOL], T_LENS
+        jne 1f
+        mov rcx, r8
+        mov rdx, rbx
+        xor r8d, r8d
+        call ov_lens_hit
+        jmp .Lpb_ret
+1:      lea rcx, [rsp + 32]
         mov rdx, r8
         call anno_bounds
         xor eax, eax
@@ -1593,15 +1695,24 @@ FUNC text_begin
         xor eax, eax
         mov dword ptr OV(OV_TE_EDIT1), eax
         mov dword ptr OV(OV_TE_LEN), eax
-        movsxd rax, dword ptr OV(OV_SIZE_IDX)
-        lea rdx, [rip + kFont]
-        TOOLPX ecx, [rdx+rax*4], xmm0, xmm1     /* tool_px(T_TEXT, size_idx) */
+        mov word ptr OV(OV_TE_PENDING), ax
+        mov dword ptr OV(OV_TE_CARET), eax      /* the caret and the anchor */
+        mov ecx, T_TEXT
+        lea rdx, OV(OV_TE_CUSTOM)
+        call size_new
+        mov ecx, eax
         mov dword ptr OV(OV_TE_PX), ecx
         movsxd rax, dword ptr OV(OV_COLOR_IDX)
         lea rdx, [rip + kColors]
         mov eax, dword ptr [rdx + rax*4]
         mov dword ptr OV(OV_TE_COLOR), eax
-        lea rax, [rsp + 80]             /* text_box(L"", 0, p, px, NULL, &lh) */
+        mov eax, dword ptr OV(OV_TEXT_STYLE)
+        and eax, TEXT_STYLE_MASK
+        mov byte ptr OV(OV_TE_STYLE), al
+        and eax, TEXT_FONT_MASK
+        shl eax, 16
+        or ecx, eax
+        lea rax, [rsp + 80]             /* text_box(L"", 0, p, px_spec, NULL, &lh) */
         mov qword ptr [rsp + 48], rax
         xor eax, eax
         mov qword ptr [rsp + 40], rax
@@ -1657,9 +1768,9 @@ FUNC text_edit
         cmp dword ptr [rsi + AN_TOOL], T_TEXT
         jne .Lte_ret
         mov edi, dword ptr [rsi + AN_NTEXT]
-        inc edi
         cmp edi, TEXT_MAX
-        jg .Lte_ret
+        ja .Lte_ret
+        inc edi
         cmp edi, dword ptr OV(OV_TE_CAP)
         jle .Lte_fits
         mov rcx, qword ptr OV(OV_TE_BUF)
@@ -1674,6 +1785,11 @@ FUNC text_edit
         mov ecx, ebx
         call pick_set
         ANNP rax, rbx
+        mov cl, byte ptr [rax + AN_CUSTOM]
+        mov byte ptr OV(OV_TE_CUSTOM), cl
+        mov ecx, dword ptr [rax + AN_NUM]
+        and ecx, TEXT_STYLE_MASK
+        mov byte ptr OV(OV_TE_STYLE), cl
         mov ecx, dword ptr [rax + AN_SIZE]
         mov dword ptr OV(OV_TE_PX), ecx
         mov ecx, dword ptr [rax + AN_COLOR]
@@ -1682,14 +1798,20 @@ FUNC text_edit
         mov rcx, qword ptr [rcx]
         mov qword ptr OV(OV_TE_POS), rcx
         mov byte ptr OV(OV_TE_ON), 1
+        mov word ptr OV(OV_TE_PENDING), 0
         lea edx, [rbx + 1]
         mov dword ptr OV(OV_TE_EDIT1), edx
         movsxd rcx, dword ptr [rax + AN_NTEXT]
         mov dword ptr OV(OV_TE_LEN), ecx
+        mov edx, ecx
+        shl edx, 16
+        or edx, ecx
+        mov dword ptr OV(OV_TE_CARET), edx      /* the caret at the end, nothing selected */
         mov rsi, qword ptr [rax + AN_TEXT]
         mov rdi, qword ptr OV(OV_TE_BUF)
         add rcx, rcx
         rep movsb
+        mov word ptr [rdi], 0
         mov rcx, qword ptr OV(OV_HWND)
         mov rdx, qword ptr OV(OV_HIMC)
         API ImmAssociateContext
@@ -1715,6 +1837,7 @@ FUNC text_end
         je .Ltn_ret
         movzx r12d, cl                  /* keep */
         mov byte ptr OV(OV_TE_ON), 0
+        mov word ptr OV(OV_TE_PENDING), 0
         API DestroyCaret
         mov rcx, qword ptr OV(OV_HWND)
         mov edx, TIMER_CARET
@@ -1759,6 +1882,9 @@ FUNC text_end
         call pick_delete
         jmp .Ltn_unpick
 .Ltn_changed:
+        mov cl, byte ptr OV(OV_TE_CUSTOM)
+        cmp byte ptr [rdi + AN_CUSTOM], cl
+        jne .Ltn_store
         mov eax, dword ptr OV(OV_TE_LEN)
         cmp dword ptr [rdi + AN_NTEXT], eax
         jne .Ltn_store
@@ -1767,6 +1893,9 @@ FUNC text_end
         jne .Ltn_store
         mov ecx, dword ptr OV(OV_TE_COLOR)
         cmp dword ptr [rdi + AN_COLOR], ecx
+        jne .Ltn_store
+        movzx ecx, byte ptr OV(OV_TE_STYLE)
+        cmp dword ptr [rdi + AN_NUM], ecx
         jne .Ltn_store
         mov rcx, qword ptr [rdi + AN_TEXT]
         mov rdx, qword ptr OV(OV_TE_BUF)
@@ -1791,19 +1920,25 @@ FUNC text_end
         call anno_copy
         test al, al
         jz .Ltn_nocopy
+        mov ecx, OP_EDIT
+        mov edx, ebx
+        lea r8, [rsp + 32]
+        call op_push
+        test al, al
+        jz .Ltn_nocopy
         mov rcx, qword ptr [rdi + AN_TEXT]
         call mem_free
         mov qword ptr [rdi + AN_TEXT], rsi
+        mov al, byte ptr OV(OV_TE_CUSTOM)
+        mov byte ptr [rdi + AN_CUSTOM], al
         mov eax, dword ptr OV(OV_TE_LEN)
         mov dword ptr [rdi + AN_NTEXT], eax
         mov eax, dword ptr OV(OV_TE_PX)
         mov dword ptr [rdi + AN_SIZE], eax
         mov eax, dword ptr OV(OV_TE_COLOR)
         mov dword ptr [rdi + AN_COLOR], eax
-        mov ecx, OP_EDIT
-        mov edx, ebx
-        lea r8, [rsp + 32]
-        call op_push
+        movzx eax, byte ptr OV(OV_TE_STYLE)
+        mov dword ptr [rdi + AN_NUM], eax
         jmp .Ltn_unpick
 .Ltn_nocopy:
         mov rcx, rsi
@@ -1821,10 +1956,14 @@ FUNC text_end
         lea rdi, [rsp + 32]             /* a new text annotation */
         ZERO48 rdi
         mov dword ptr [rdi + AN_TOOL], T_TEXT
+        mov al, byte ptr OV(OV_TE_CUSTOM)
+        mov byte ptr [rdi + AN_CUSTOM], al
         mov eax, dword ptr OV(OV_TE_COLOR)
         mov dword ptr [rdi + AN_COLOR], eax
         mov eax, dword ptr OV(OV_TE_PX)
         mov dword ptr [rdi + AN_SIZE], eax
+        movzx eax, byte ptr OV(OV_TE_STYLE)
+        mov dword ptr [rdi + AN_NUM], eax
         mov rcx, qword ptr OV(OV_TE_BUF)
         mov edx, dword ptr OV(OV_TE_LEN)
         call wcs_dup
@@ -1856,12 +1995,16 @@ FUNC text_end
         ret
 ENDF
 
-/* void text_at(POINT p): click with the text tool: edit the text under p, or start one */
+/* int text_at(POINT p, int typed): a press with the text tool. Returns the text under p for the
+ * caller to grab as without a tool (a drag moves it, a click types into it on release); the one
+ * that was being typed (typed) is typed into at once, as before, and elsewhere a new text begins:
+ * then -1. */
 FUNC text_at
         PUSHREG rbx
         ALLOC 32
         ENDPROLOG
         mov rbx, rcx
+        mov dword ptr [rsp + 56], edx   /* typed, in its home slot */
         call anno_at
         test eax, eax
         js .Lta_begin
@@ -1869,111 +2012,766 @@ FUNC text_at
         ANNP r8, rdx
         cmp dword ptr [r8 + AN_TOOL], T_TEXT
         jne .Lta_begin
+        cmp eax, dword ptr [rsp + 56]
+        jne .Lta_ret
         mov ecx, eax
-        add rsp, 32
-        pop rbx
-        jmp text_edit
+        call text_edit
+        jmp .Lta_none
 .Lta_begin:
         mov rcx, rbx
+        call text_begin
+.Lta_none:
+        mov eax, -1
+.Lta_ret:
         add rsp, 32
         pop rbx
-        jmp text_begin
+        ret
 ENDF
 
-/* void text_insert(const WCHAR *t, int n) */
-FUNC text_insert
+/* From [rsi,r12), return the next normalized character packed in edx, size
+ * eax=one or two WCHARs. Stop at NUL, skip other controls except tab and LF. */
+.macro TEXT_UNIT stop, skip
+        movzx edx, word ptr [rsi]
+        add rsi, 2
+        test edx, edx
+        jz \stop
+        cmp edx, 9
+        jne 91f
+        mov edx, 32                     /* tab becomes a space */
+91:     cmp edx, 32
+        jae 92f
+        cmp edx, 10
+        jne \skip
+92:     mov eax, 1
+        lea r10d, [rdx - 0xD800]
+        cmp r10d, 0x7FF
+        ja 94f
+        cmp r10d, 0x400
+        jae 93f                          /* a low surrogate alone */
+        cmp rsi, r12
+        jae 93f
+        movzx r10d, word ptr [rsi]
+        lea r11d, [r10 - 0xDC00]
+        cmp r11d, 0x3FF
+        ja 93f
+        add rsi, 2
+        shl r10d, 16
+        or edx, r10d
+        mov eax, 2
+        jmp 94f
+93:     mov edx, 0xFFFD
+94:
+.endm
+
+/* bool text_insert_units(const WCHAR *t, int n): measure the accepted prefix
+ * and reserve first, so a no-op or failed allocation leaves the selection. */
+SFUNC text_insert_units
         PUSHREG rbx
         PUSHREG rsi
         PUSHREG rdi
         PUSHREG r12
         PUSHREG r13
         PUSHREG r14
-        ALLOC 40
+        PUSHREG r15
+        ALLOC 48                        /* [32]: caret, [36]: new capacity */
         ENDPROLOG
+        mov rbx, rcx
         mov rsi, rcx
         movsxd rax, edx
-        mov ebx, dword ptr OV(OV_TE_LEN)
         test eax, eax
-        jle .Lti_store
+        jle .Lti_no
         lea r12, [rcx + rax*2]          /* end */
-        mov rdi, qword ptr OV(OV_TE_BUF)
-        mov r13d, dword ptr OV(OV_TE_CAP)
-.Lti_loop:
-        movzx r14d, word ptr [rsi]
-        add rsi, 2
-        cmp r14d, 0x0D                  /* \r: dropped */
-        je .Lti_next
-        cmp r14d, 0x09                  /* \t: a space */
-        jne .Lti_ctl
-        mov r14d, 0x20
-.Lti_ctl:
-        cmp r14d, 0x20
-        jae .Lti_ok
-        cmp r14d, 0x0A                  /* other controls but \n: dropped */
-        jne .Lti_next
-.Lti_ok:
-        cmp ebx, TEXT_MAX
-        jge .Lti_store
-        lea eax, [rbx + 1]
-        cmp eax, r13d
-        jl .Lti_put
-        lea eax, [r13 + r13]            /* cap = cap ? cap * 2 : 64 */
+        movzx eax, word ptr OV(OV_TE_CARET)
+        movzx edx, word ptr OV(OV_TE_ANCHOR)
+        sub eax, edx
+        mov edx, eax
+        neg eax
+        cmovl eax, edx                  /* selected units */
+        mov r14d, dword ptr OV(OV_TE_LEN)
+        sub r14d, eax                   /* units kept */
+        mov r13d, TEXT_MAX
+        sub r13d, r14d
+        jle .Lti_no
+        xor r15d, r15d
+.Lti_scan:
+        TEXT_UNIT .Lti_checked, .Lti_next
+        lea ecx, [r15 + rax]
+        cmp ecx, r13d
+        ja .Lti_checked                 /* a whole character or none */
+        mov r15d, ecx
+        je .Lti_checked
+.Lti_next:
+        cmp rsi, r12
+        jb .Lti_scan
+.Lti_checked:
+        test r15d, r15d
+        jz .Lti_no
+        add r14d, r15d                   /* resulting length */
+        mov r13, qword ptr OV(OV_TE_BUF)
+        mov eax, dword ptr OV(OV_TE_CAP)
+        cmp eax, r14d
+        ja .Lti_room
         mov ecx, 64
-        test r13d, r13d
-        cmovz eax, ecx
-        mov dword ptr [rsp + 32], eax
-        mov rcx, rdi
+        cmp eax, ecx
+        cmovb eax, ecx
+1:      cmp eax, r14d
+        ja 2f
+        add eax, eax
+        jmp 1b
+2:      mov dword ptr [rsp + 36], eax
+        mov rcx, r13
         movsxd rdx, eax
         add rdx, rdx
         call mem_grow
         test rax, rax
-        jz .Lti_store
-        mov rdi, rax
-        mov r13d, dword ptr [rsp + 32]
-        mov qword ptr OV(OV_TE_BUF), rdi
-        mov dword ptr OV(OV_TE_CAP), r13d
-.Lti_put:
-        mov word ptr [rdi + rbx*2], r14w
-        inc ebx
-.Lti_next:
-        cmp rsi, r12
-        jb .Lti_loop
-.Lti_store:
-        mov dword ptr OV(OV_TE_LEN), ebx
+        jz .Lti_no
+        mov r13, rax
+        mov qword ptr OV(OV_TE_BUF), r13
+        mov eax, dword ptr [rsp + 36]
+        mov dword ptr OV(OV_TE_CAP), eax
+.Lti_room:
+        call text_sel_cut
+        movzx edx, word ptr OV(OV_TE_CARET)
+        mov dword ptr [rsp + 32], edx
+        mov ecx, dword ptr OV(OV_TE_LEN)
+        lea rsi, [r13 + rcx*2 - 2]
+        lea rdi, [r13 + r14*2 - 2]
+        sub ecx, edx
+        std
+        rep movsw                        /* the tail moves up into its new position */
+        cld
+        mov rsi, rbx
+        mov edx, dword ptr [rsp + 32]
+        lea rdi, [r13 + rdx*2]
+        mov ecx, r15d
+.Lti_write:
+        TEXT_UNIT .Lti_done, .Lti_write
+        cmp eax, 2
+        jne 3f
+        mov dword ptr [rdi], edx
+        jmp 4f
+3:      mov word ptr [rdi], dx
+4:      lea rdi, [rdi + rax*2]
+        sub ecx, eax
+        jnz .Lti_write
+.Lti_done:
+        mov word ptr [r13 + r14*2], 0
+        mov dword ptr OV(OV_TE_LEN), r14d
+        mov ecx, dword ptr [rsp + 32]
+        add ecx, r15d
+        mov eax, ecx
+        shl eax, 16
+        or eax, ecx
+        mov dword ptr OV(OV_TE_CARET), eax      /* after them, nothing selected */
         inc dword ptr OV(OV_ACT_VER)
-        add rsp, 40
+        mov eax, 1
+        jmp .Lti_ret
+.Lti_no:
+        xor eax, eax
+.Lti_ret:
+        add rsp, 48
+        pop r15
         pop r14
         pop r13
         pop r12
         pop rdi
         pop rsi
         pop rbx
+        ret
+ENDF
+
+/* void text_insert(const WCHAR *t, int n): Windows can deliver a pair as two
+ * WM_CHAR messages. A leading surrogate is held until the second has arrived. */
+FUNC text_insert
+        ALLOC 40
+        ENDPROLOG
+        test edx, edx
+        jle .Ltc_ret
+        cmp edx, 1
+        jne .Ltc_insert
+        movzx eax, word ptr [rcx]
+        mov r8d, eax
+        and r8d, 0xFC00
+        cmp r8d, 0xD800
+        jne .Ltc_second
+        mov word ptr OV(OV_TE_PENDING), ax
+        jmp .Ltc_ret
+.Ltc_second:
+        cmp r8d, 0xDC00
+        jne .Ltc_insert
+        movzx r8d, word ptr OV(OV_TE_PENDING)
+        test r8d, r8d
+        jz .Ltc_insert
+        mov word ptr [rsp + 32], r8w
+        mov word ptr [rsp + 34], ax
+        lea rcx, [rsp + 32]
+        mov edx, 2
+.Ltc_insert:
+        mov word ptr OV(OV_TE_PENDING), 0
+        call text_insert_units
+        test eax, eax
+        jz .Ltc_ret
+        add rsp, 40
+        jmp text_caret_update
+.Ltc_ret:
+        add rsp, 40
+        ret
+ENDF
+
+/* void text_backspace(void): the selection, else the character before the caret (a surrogate
+ * pair as one) */
+FUNC text_backspace
+        ALLOC 40
+        ENDPROLOG
+        cmp word ptr OV(OV_TE_PENDING), 0
+        je 3f
+        mov word ptr OV(OV_TE_PENDING), 0
+        jmp 2f
+3:
+        movzx eax, word ptr OV(OV_TE_CARET)
+        cmp ax, word ptr OV(OV_TE_ANCHOR)
+        jne 1f
+        test eax, eax
+        jz 2f
+        TPREV rax, ecx
+        mov word ptr OV(OV_TE_ANCHOR), ax
+1:      call text_sel_cut
+        add rsp, 40
+        jmp text_caret_update
+2:      add rsp, 40
+        ret
+ENDF
+
+/* void text_sel_cut(void): the selected characters taken out; the caret and the anchor where they were */
+FUNC text_sel_cut
+        PUSHREG rsi
+        PUSHREG rdi
+        ENDPROLOG
+        movzx ecx, word ptr OV(OV_TE_CARET)
+        movzx edx, word ptr OV(OV_TE_ANCHOR)
+        cmp ecx, edx
+        je 2f
+        jb 1f
+        xchg ecx, edx
+1:      mov eax, ecx
+        shl eax, 16
+        or eax, ecx
+        mov dword ptr OV(OV_TE_CARET), eax
+        mov r8, qword ptr OV(OV_TE_BUF)
+        lea rdi, [r8 + rcx*2]
+        lea rsi, [r8 + rdx*2]
+        mov eax, dword ptr OV(OV_TE_LEN)
+        sub eax, edx                    /* the characters after it */
+        sub edx, ecx
+        sub dword ptr OV(OV_TE_LEN), edx
+        lea ecx, [rax + rax]
+        rep movsb
+        mov word ptr [rdi], 0
+        inc dword ptr OV(OV_ACT_VER)
+2:      pop rdi
+        pop rsi
+        ret
+ENDF
+
+/* int text_index_at(POINT p): the character boundary of the text being typed nearest to p, on the line
+ * at p's height (the first or the last one above or below the text), never inside a surrogate pair;
+ * measured with the font and the lines text_box and text_draw use */
+#define IA_BOX 56                       /* RECT */
+#define IA_PT 72
+#define IA_LH 80
+#define IA_FIT 84
+#define IA_SZ 88                        /* SIZE */
+#define IA_OLD 96
+FUNC text_index_at
+        PUSHREG rbx
+        PUSHREG rsi
+        PUSHREG rdi
+        PUSHREG r12
+        PUSHREG r13
+        PUSHREG r14
+        ALLOC 104
+        ENDPROLOG
+        mov rbx, rcx
+        lea rcx, [rsp + IA_BOX]
+        mov r8d, dword ptr OV(OV_TE_LEN)
+        TEXTBOX_N IA_PT, IA_LH
+        mov rsi, qword ptr OV(OV_TE_BUF)
+        mov edi, dword ptr OV(OV_TE_LEN)
+        mov rax, rbx
+        sar rax, 32
+        sub eax, dword ptr OV(OV_TE_POS + PT_Y)
+        xor ecx, ecx
+        test eax, eax
+        cmovs eax, ecx
+        mov ecx, dword ptr [rsp + IA_LH]
+        cmp ecx, 1
+        adc ecx, 0
+        cdq
+        idiv ecx                        /* the line, from 0 */
+        xor r12d, r12d                  /* its start */
+        xor r13d, r13d                  /* its end */
+1:      cmp r13d, edi
+        jae 3f
+        cmp word ptr [rsi + r13*2], 10
+        je 2f
+        inc r13d
+        jmp 1b
+2:      test eax, eax
+        jz 3f
+        dec eax
+        inc r13d
+        mov r12d, r13d
+        jmp 1b
+3:      mov r14d, ebx                   /* x from the line's start */
+        sub r14d, dword ptr OV(OV_TE_POS + PT_X)
+        xor ecx, ecx
+        test r14d, r14d
+        cmovs r14d, ecx
+        mov ecx, dword ptr OV(OV_TE_PX)
+        movzx edx, byte ptr OV(OV_TE_STYLE)
+        and edx, TEXT_FONT_MASK
+        call get_font
+        mov rcx, qword ptr OV(OV_MDC)
+        mov rdx, rax
+        API SelectObject
+        mov qword ptr [rsp + IA_OLD], rax
+        mov dword ptr [rsp + IA_FIT], 0
+        mov rcx, qword ptr OV(OV_MDC)   /* the characters left of x */
+        lea rdx, [rsi + r12*2]
+        mov r8d, r13d
+        sub r8d, r12d
+        mov r9d, r14d
+        lea rax, [rsp + IA_FIT]
+        mov qword ptr [rsp + 32], rax
+        mov qword ptr [rsp + 40], 0
+        lea rax, [rsp + IA_SZ]
+        mov qword ptr [rsp + 48], rax
+        API GetTextExtentExPointW
+        mov ebx, dword ptr [rsp + IA_FIT]
+        add ebx, r12d
+        cmp ebx, r13d
+        jb 3f
+        mov ebx, r13d
+        jmp .Lia_done                  /* the line-end boundary has no next character */
+3:
+        cmp ebx, r12d
+        jbe 4f
+        movzx eax, word ptr [rsi + rbx*2]
+        and eax, 0xFC00
+        cmp eax, 0xDC00                 /* inside a pair: before it */
+        jne 4f
+        dec ebx
+4:      cmp ebx, r13d
+        jae .Lia_done
+        mov edi, ebx                    /* the boundary after it, and the nearer of the two */
+        TNEXT rdi, eax, r13
+        mov rcx, qword ptr OV(OV_MDC)
+        lea rdx, [rsi + r12*2]
+        mov r8d, ebx
+        sub r8d, r12d
+        lea r9, [rsp + IA_SZ]
+        API GetTextExtentPoint32W
+        mov eax, dword ptr [rsp + IA_SZ]
+        mov dword ptr [rsp + IA_FIT], eax
+        mov rcx, qword ptr OV(OV_MDC)
+        lea rdx, [rsi + r12*2]
+        mov r8d, edi
+        sub r8d, r12d
+        lea r9, [rsp + IA_SZ]
+        API GetTextExtentPoint32W
+        mov eax, r14d
+        sub eax, dword ptr [rsp + IA_FIT]
+        mov ecx, dword ptr [rsp + IA_SZ]
+        sub ecx, r14d
+        cmp eax, ecx
+        cmovg ebx, edi
+.Lia_done:
+        mov rcx, qword ptr OV(OV_MDC)
+        mov rdx, qword ptr [rsp + IA_OLD]
+        API SelectObject
+        mov eax, ebx
+        add rsp, 104
+        pop r14
+        pop r13
+        pop r12
+        pop rdi
+        pop rsi
+        pop rbx
+        ret
+ENDF
+
+/* void text_caret_at(POINT p, bool extend): the caret to the boundary nearest to p; the selection
+ * collapsed there, or from the anchor to it (extend: a Shift+press, a drag) */
+FUNC text_caret_at
+        PUSHREG rbx
+        ALLOC 32
+        ENDPROLOG
+        mov ebx, edx
+        mov word ptr OV(OV_TE_PENDING), 0
+        call text_index_at
+        test ebx, ebx
+        jz 1f
+        cmp ax, word ptr OV(OV_TE_CARET)
+        jne 2f
+        add rsp, 32                     /* a drag that reached no other boundary */
+        pop rbx
+        ret
+1:      mov word ptr OV(OV_TE_ANCHOR), ax
+2:      mov word ptr OV(OV_TE_CARET), ax
+        inc dword ptr OV(OV_ACT_VER)
+        add rsp, 32
+        pop rbx
         jmp text_caret_update
 ENDF
 
-/* void text_backspace(void): a surrogate pair goes as one */
-FUNC text_backspace
+/* bool text_press(POINT p): a press while typing. Inside the text (its box and the margin of the frame
+ * drawn around it) the caret goes there (with Shift the selection from the anchor to it) and a drag
+ * selects (DR_TSEL): true. Elsewhere false. */
+FUNC text_press
+        PUSHREG rbx
+        ALLOC 96
         ENDPROLOG
-        mov eax, dword ptr OV(OV_TE_LEN)
-        test eax, eax
-        jle .Ltb_ret
+        mov rbx, rcx
+        lea rcx, [rsp + 56]
+        mov r8d, dword ptr OV(OV_TE_LEN)
+        TEXTBOX_N 72, 80
+        SCALE r8d, .Lk4, xmm0, xmm1
+        mov ecx, dword ptr [rsp + 56 + RC_L]
+        sub ecx, r8d
+        cmp ebx, ecx
+        jl 1f
+        mov ecx, dword ptr [rsp + 56 + RC_R]
+        add ecx, r8d
+        cmp ebx, ecx
+        jge 1f
+        mov rax, rbx
+        sar rax, 32
+        mov ecx, dword ptr [rsp + 56 + RC_T]
+        sub ecx, r8d
+        cmp eax, ecx
+        jl 1f
+        mov ecx, dword ptr [rsp + 56 + RC_B]
+        add ecx, r8d
+        cmp eax, ecx
+        jge 1f
+        mov ecx, 0x10                   /* VK_SHIFT */
+        API GetKeyState
+        movzx edx, ax
+        shr edx, 15
+        mov rcx, rbx
+        call text_caret_at
+        mov dword ptr OV(OV_DRAG), DR_TSEL
+        mov eax, 1
+        jmp 2f
+1:      xor eax, eax
+2:      add rsp, 96
+        pop rbx
+        ret
+ENDF
+
+/* bool text_key(UINT vk, bool ctrl, bool shift): a key while typing. The arrows, Home and End move the
+ * caret (Ctrl+Home / Ctrl+End to the text's start / end; Up / Down to the line above / below at the
+ * caret's x, from the first / last line to the start / end); Shift extends the selection from the
+ * anchor, without it a selection collapses (Left / Right: to its start / end). Delete takes the
+ * selection or the character after the caret; Ctrl+A selects everything. false: none of these. */
+FUNC text_key
+        PUSHREG rbx
+        PUSHREG rsi
+        PUSHREG rdi
+        PUSHREG r12
+        ALLOC 88
+        ENDPROLOG
+        mov ebx, ecx
+        mov esi, edx
+        mov edi, r8d
+        movzx r12d, word ptr OV(OV_TE_CARET)    /* the new caret */
+        mov r8, qword ptr OV(OV_TE_BUF)
+        mov r9d, dword ptr OV(OV_TE_LEN)
+        cmp ebx, 0x41                   /* A */
+        je .Lk_all
+        cmp ebx, 0x2E                   /* VK_DELETE */
+        je .Lk_del
+        cmp ebx, 0x24                   /* VK_HOME */
+        je .Lk_home
+        cmp ebx, 0x23                   /* VK_END */
+        je .Lk_end
+        cmp ebx, 0x25                   /* VK_LEFT */
+        je .Lk_left
+        cmp ebx, 0x27                   /* VK_RIGHT */
+        je .Lk_right
+        cmp ebx, 0x26                   /* VK_UP */
+        je .Lk_up
+        cmp ebx, 0x28                   /* VK_DOWN */
+        je .Lk_down
+.Lk_no:
+        xor eax, eax
+        jmp .Lk_ret
+.Lk_all:
+        test esi, esi
+        jz .Lk_no
+        mov word ptr OV(OV_TE_ANCHOR), 0
+        mov r12d, r9d
+        mov edi, 1                      /* the anchor stays */
+        jmp .Lk_set
+.Lk_del:
+        cmp r12w, word ptr OV(OV_TE_ANCHOR)
+        jne 1f
+        cmp r12d, r9d
+        jae .Lk_yes
+        TNEXT r12, eax, r9
+        mov word ptr OV(OV_TE_ANCHOR), r12w
+1:      call text_sel_cut
+        jmp .Lk_moved
+.Lk_left:
+        test edi, edi
+        jnz 1f
+        movzx eax, word ptr OV(OV_TE_ANCHOR)
+        cmp eax, r12d
+        je 1f
+        cmovb r12d, eax
+        jmp .Lk_set
+1:      test r12d, r12d
+        jz .Lk_set
+        TPREV r12, eax
+        jmp .Lk_set
+.Lk_right:
+        test edi, edi
+        jnz 1f
+        movzx eax, word ptr OV(OV_TE_ANCHOR)
+        cmp eax, r12d
+        je 1f
+        cmova r12d, eax
+        jmp .Lk_set
+1:      cmp r12d, r9d
+        jae .Lk_set
+        TNEXT r12, eax, r9
+        jmp .Lk_set
+.Lk_home:
+        test esi, esi
+        jnz .Lk_first
+1:      test r12d, r12d
+        jz .Lk_set
+        cmp word ptr [r8 + r12*2 - 2], 10
+        je .Lk_set
+        dec r12d
+        jmp 1b
+.Lk_end:
+        test esi, esi
+        jnz .Lk_last
+1:      cmp r12d, r9d
+        jae .Lk_set
+        cmp word ptr [r8 + r12*2], 10
+        je .Lk_set
+        inc r12d
+        jmp 1b
+.Lk_up:
+        mov eax, r12d
+1:      test eax, eax
+        jz .Lk_first
         dec eax
-        jz .Ltb_set
-        mov rcx, qword ptr OV(OV_TE_BUF)
-        movzx edx, word ptr [rcx + rax*2]
-        and edx, 0xFC00
-        cmp edx, 0xDC00                 /* IS_LOW_SURROGATE */
-        jne .Ltb_set
-        movzx edx, word ptr [rcx + rax*2 - 2]
-        and edx, 0xFC00
-        cmp edx, 0xD800                 /* IS_HIGH_SURROGATE */
-        jne .Ltb_set
-        dec eax
-.Ltb_set:
-        mov dword ptr OV(OV_TE_LEN), eax
+        cmp word ptr [r8 + rax*2], 10
+        jne 1b
+        mov ebx, -1                     /* the line above: the caret's y - 1 */
+        jmp .Lk_vert
+.Lk_first:
+        xor r12d, r12d
+        jmp .Lk_set
+.Lk_down:
+        mov eax, r12d
+1:      cmp eax, r9d
+        jae .Lk_last
+        cmp word ptr [r8 + rax*2], 10
+        je 2f
+        inc eax
+        jmp 1b
+.Lk_last:
+        mov r12d, r9d
+        jmp .Lk_set
+2:      xor ebx, ebx                    /* the line below: the caret's y + the line height */
+.Lk_vert:
+        lea rcx, [rsp + 56]
+        TEXTBOX_TE 72, 80
+        mov eax, dword ptr [rsp + 76]
+        test ebx, ebx
+        cmovz ebx, dword ptr [rsp + 80]
+        add eax, ebx
+        shl rax, 32
+        mov ecx, dword ptr [rsp + 72]
+        or rcx, rax
+        call text_index_at
+        mov r12d, eax
+.Lk_set:
+        mov word ptr OV(OV_TE_CARET), r12w
+        test edi, edi
+        jnz .Lk_moved
+        mov word ptr OV(OV_TE_ANCHOR), r12w
+.Lk_moved:
         inc dword ptr OV(OV_ACT_VER)
-        jmp text_caret_update
-.Ltb_ret:
+        call text_caret_update
+.Lk_yes:
+        mov word ptr OV(OV_TE_PENDING), 0
+        mov eax, 1
+.Lk_ret:
+        add rsp, 88
+        pop r12
+        pop rdi
+        pop rsi
+        pop rbx
+        ret
+ENDF
+
+/* void text_sel_paint(const Surf *s, HDC dc): the selected characters of the text being typed, line by
+ * line, in the system's highlight colors over the text text_draw drew (s and dc: the same pixels) */
+#define SP_BOX 56                       /* RECT */
+#define SP_PT 72
+#define SP_LH 80
+#define SP_HL 84                        /* the colors, 0xRRGGBB */
+#define SP_HT 88
+#define SP_SZ 96                        /* SIZE */
+#define SP_RC 104                       /* RECT */
+#define SP_OLD 120
+#define SP_A 128                        /* the line's part: [SP_A, SP_B) */
+#define SP_B 132
+#define SP_EOL 136                      /* width of the selection marker for a line break */
+FUNC text_sel_paint
+        PUSHREG rbx
+        PUSHREG rsi
+        PUSHREG rdi
+        PUSHREG rbp
+        PUSHREG r12
+        PUSHREG r13
+        PUSHREG r14
+        PUSHREG r15
+        ALLOC 152
+        ENDPROLOG
+        mov rbx, rcx
+        mov rbp, rdx
+        movzx r12d, word ptr OV(OV_TE_CARET)
+        movzx r13d, word ptr OV(OV_TE_ANCHOR)
+        cmp r12d, r13d
+        jbe 1f
+        xchg r12d, r13d                 /* [r12, r13): the selection */
+1:      lea rcx, [rsp + SP_BOX]
+        mov r8d, dword ptr OV(OV_TE_LEN)
+        TEXTBOX_N SP_PT, SP_LH
+        mov ecx, 13                     /* COLOR_HIGHLIGHT */
+        API GetSysColor
+        bswap eax
+        shr eax, 8
+        mov dword ptr [rsp + SP_HL], eax
+        mov ecx, 14                     /* COLOR_HIGHLIGHTTEXT */
+        API GetSysColor
+        bswap eax
+        shr eax, 8
+        mov dword ptr [rsp + SP_HT], eax
+        mov ecx, dword ptr OV(OV_TE_PX)
+        movzx edx, byte ptr OV(OV_TE_STYLE)
+        and edx, TEXT_FONT_MASK
+        call get_font
+        mov rcx, qword ptr OV(OV_MDC)
+        mov rdx, rax
+        API SelectObject
+        mov qword ptr [rsp + SP_OLD], rax
+        mov rsi, qword ptr OV(OV_TE_BUF)
+        xor r14d, r14d                  /* the line's start */
+        mov r15d, dword ptr OV(OV_TE_POS + PT_Y)
+.Lsp_line:
+        mov edi, r14d                   /* its end */
+1:      cmp edi, dword ptr OV(OV_TE_LEN)
+        jae 2f
+        cmp word ptr [rsi + rdi*2], 10
+        je 2f
+        inc edi
+        jmp 1b
+2:      mov dword ptr [rsp + SP_EOL], 0
+        cmp edi, dword ptr OV(OV_TE_LEN)
+        jae 3f                          /* the last line has no line break */
+        cmp edi, r13d
+        jae 3f
+        cmp r12d, edi
+        ja 3f
+        SCALE eax, .Lk4, xmm0, xmm1
+        mov dword ptr [rsp + SP_EOL], eax
+3:      mov eax, r12d
+        cmp eax, r14d
+        cmovb eax, r14d
+        mov ecx, r13d
+        cmp ecx, edi
+        cmova ecx, edi
+        cmp eax, ecx
+        ja .Lsp_next
+        jb 4f
+        cmp dword ptr [rsp + SP_EOL], 0
+        je .Lsp_next
+4:      mov dword ptr [rsp + SP_A], eax
+        mov dword ptr [rsp + SP_B], ecx
+        mov rcx, qword ptr OV(OV_MDC)
+        lea rdx, [rsi + r14*2]
+        mov r8d, eax
+        sub r8d, r14d
+        lea r9, [rsp + SP_SZ]
+        mov qword ptr [r9], 0
+        API GetTextExtentPoint32W
+        mov eax, dword ptr [rsp + SP_SZ]
+        add eax, dword ptr OV(OV_TE_POS + PT_X)
+        mov dword ptr [rsp + SP_RC + RC_L], eax
+        mov rcx, qword ptr OV(OV_MDC)
+        lea rdx, [rsi + r14*2]
+        mov r8d, dword ptr [rsp + SP_B]
+        sub r8d, r14d
+        lea r9, [rsp + SP_SZ]
+        mov qword ptr [r9], 0
+        API GetTextExtentPoint32W
+        mov eax, dword ptr [rsp + SP_SZ]
+        add eax, dword ptr OV(OV_TE_POS + PT_X)
+        add eax, dword ptr [rsp + SP_EOL]
+        mov dword ptr [rsp + SP_RC + RC_R], eax
+        mov dword ptr [rsp + SP_RC + RC_T], r15d
+        mov eax, r15d
+        add eax, dword ptr [rsp + SP_LH]
+        mov dword ptr [rsp + SP_RC + RC_B], eax
+        mov rcx, rbx
+        lea rdx, [rsp + SP_RC]
+        mov r8d, dword ptr [rsp + SP_HL]
+        call d_fill
+        movzx eax, byte ptr OV(OV_TE_STYLE)
+        and eax, TEXT_FONT_MASK
+        shl eax, 16
+        or eax, dword ptr OV(OV_TE_PX)
+        mov dword ptr [rsp + 32], eax
+        mov eax, dword ptr [rsp + SP_HT]
+        mov dword ptr [rsp + 40], eax
+        mov r9, r15
+        shl r9, 32
+        mov eax, dword ptr [rsp + SP_RC + RC_L]
+        or r9, rax
+        mov eax, dword ptr [rsp + SP_A]
+        mov r8d, dword ptr [rsp + SP_B]
+        sub r8d, eax
+        jz .Lsp_next                    /* just the line-break marker */
+        lea rdx, [rsi + rax*2]
+        mov rcx, rbp
+        call text_draw
+.Lsp_next:
+        cmp edi, r13d
+        jae .Lsp_done
+        lea r14d, [rdi + 1]
+        add r15d, dword ptr [rsp + SP_LH]
+        jmp .Lsp_line
+.Lsp_done:
+        mov rcx, qword ptr OV(OV_MDC)
+        mov rdx, qword ptr [rsp + SP_OLD]
+        API SelectObject
+        API GdiFlush
+        add rsp, 152
+        pop r15
+        pop r14
+        pop r13
+        pop r12
+        pop rbp
+        pop rdi
+        pop rsi
+        pop rbx
         ret
 ENDF
 
@@ -1983,6 +2781,7 @@ FUNC text_paste
         PUSHREG rsi
         ALLOC 40
         ENDPROLOG
+        xor esi, esi                    /* whether clipboard text made an edit */
         mov rcx, qword ptr OV(OV_HWND)
         API OpenClipboard
         test eax, eax
@@ -2000,38 +2799,23 @@ FUNC text_paste
         mov rcx, rbx
         API GlobalSize
         shr rax, 1                      /* WCHARs that fit */
-        xor edx, edx                    /* n */
-        pxor xmm1, xmm1
-        cmp rax, 8
-        jb .Ltp_tail
-        lea r8, [rax - 8]
-.Ltp_vec:                               /* eight at a time, inside the block */
-        movdqu xmm0, xmmword ptr [rsi + rdx*2]
-        pcmpeqw xmm0, xmm1
-        pmovmskb ecx, xmm0
-        test ecx, ecx
-        jnz .Ltp_zero
-        add rdx, 8
-        cmp rdx, r8
-        jbe .Ltp_vec
-.Ltp_tail:
-        cmp rdx, rax
-        jae .Ltp_len
-        cmp word ptr [rsi + rdx*2], 0
-        je .Ltp_len
-        inc rdx
-        jmp .Ltp_tail
-.Ltp_zero:
-        bsf ecx, ecx
-        shr ecx, 1
-        add rdx, rcx
-.Ltp_len:
+        mov edx, 0x7FFFFFFF
+        cmp rax, rdx
+        cmovb edx, eax
         mov rcx, rsi
-        call text_insert
+        mov word ptr OV(OV_TE_PENDING), 0
+        call text_insert_units           /* stops at NUL or the first prefix that fits */
+        mov esi, eax
         mov rcx, rbx
         API GlobalUnlock
 .Ltp_close:
         API CloseClipboard
+        test esi, esi
+        jz .Ltp_ret
+        add rsp, 40
+        pop rsi
+        pop rbx
+        jmp text_caret_update
 .Ltp_ret:
         add rsp, 40
         pop rsi
@@ -2056,7 +2840,7 @@ FUNC prop_tool
 ENDF
 
 /* int prop_size_idx(void): the nearest of the three sizes */
-FUNC prop_size_idx
+FUNC nearest_size_preset
         ENDPROLOG
         cmp byte ptr OV(OV_TE_ON), 0
         jne .Lpz_te
@@ -2071,7 +2855,7 @@ FUNC prop_size_idx
         mov ecx, T_TEXT
         mov r8d, dword ptr OV(OV_TE_PX)
 .Lpz_find:
-        lea eax, [r8 - LENS_Z0]         /* the magnifier's size is its factor: 2, 3 or 4 */
+        mov eax, 3                      /* the lens has no size presets */
         cmp ecx, T_LENS
         je .Lpz_ret
         TOOLTAB rdx, ecx, r9
@@ -2112,6 +2896,12 @@ ENDF
 /* int prop_color_idx(void): -1 if not one of the eight */
 FUNC prop_color_idx
         ENDPROLOG
+        movzx eax, byte ptr OV(OV_STYLE_PICK)
+        test eax, eax
+        jz .Lpo_current_color
+        dec eax                         /* the swatch locked when sampling began */
+        ret
+.Lpo_current_color:
         cmp byte ptr OV(OV_TE_ON), 0
         jne .Lpo_te
         movsxd rax, dword ptr OV(OV_PICK)
@@ -2124,6 +2914,9 @@ FUNC prop_color_idx
         mov ecx, dword ptr OV(OV_TE_COLOR)
 .Lpo_find:
         lea rdx, [rip + kColors]
+        mov eax, dword ptr OV(OV_COLOR_IDX) /* retain the chosen slot when colors coincide */
+        cmp dword ptr [rdx + rax*4], ecx
+        je .Lpo_ret
         xor eax, eax
 .Lpo_loop:
         cmp dword ptr [rdx + rax*4], ecx
@@ -2152,12 +2945,11 @@ FUNC pick_style
         ANNP rbx, rax
         mov r8d, dword ptr [rbx + AN_TOOL]
         mov esi, dword ptr [rbx + AN_SIZE]
+        cmp r8d, T_LENS
+        je .Lst_color                   /* the continuous slider owns its ratio */
         test ecx, ecx
         js .Lst_color
         movsxd rcx, ecx
-        lea esi, [rcx + LENS_Z0]        /* the magnifier: its factor */
-        cmp r8d, T_LENS
-        je .Lst_color
         TOOLTAB r9, r8d, r10
         TOOLPX esi, [r9+rcx*4], xmm0, xmm1
 .Lst_color:
@@ -2180,12 +2972,14 @@ FUNC pick_style
         call anno_copy
         test al, al
         jz .Lst_ret
-        mov dword ptr [rbx + AN_SIZE], esi
-        mov dword ptr [rbx + AN_COLOR], edi
         mov ecx, OP_EDIT
         mov edx, dword ptr OV(OV_PICK)
         lea r8, [rsp + 32]
         call op_push
+        test al, al
+        jz .Lst_ret
+        mov dword ptr [rbx + AN_SIZE], esi
+        mov dword ptr [rbx + AN_COLOR], edi
         inc dword ptr OV(OV_ACT_VER)
 .Lst_ret:
         add rsp, 80

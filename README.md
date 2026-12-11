@@ -10,6 +10,9 @@
 
 [![version](https://img.shields.io/github/v/tag/Warlock0805/sniplite?sort=date&label=version&style=flat-square&color=1677e5)](https://github.com/Warlock0805/sniplite/releases) [![system](https://img.shields.io/badge/system-Windows%2010%20%2F%2011-3b82f6?style=flat-square)](#download) [![license](https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square)](LICENSE)
 
+<a href="https://trendshift.io/repositories/360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/weekly?language=Assembly" alt="Trendshift — Assembly repository of the week" width="250" height="55"></a>
+<a href="https://trendshift.io/repositories/360581" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/360581/daily?language=Assembly" alt="Trendshift — Assembly repository of the day" width="250" height="55"></a>
+
 [**Download**](#download) | [Default shortcuts](#default-shortcuts) | [FAQ](#faq)
 
 <img src="pics/demo-edit.png" alt="Select an area and draw circles, arrows, text and numbers right on it" width="66%">
@@ -24,7 +27,7 @@
 
 ## About this fork
 
-The app is based on sniplite 1.5.1. [MrTangLuyao/sniplite](https://github.com/MrTangLuyao/sniplite)
+The app is based on sniplite 1.7.6. [MrTangLuyao/sniplite](https://github.com/MrTangLuyao/sniplite)
 
 The pin interactions were adapted from SETUNA2 to sniplite’s C and Win32 implementation. Both projects are credited in the [MIT license](LICENSE). [tylearymf/SETUNA2](https://github.com/tylearymf/SETUNA2)
 
@@ -41,12 +44,13 @@ To build this edition, run `build.bat` with MinGW-w64. Installer downloads and i
 
 ## Features
 
-- **Fast**: press F1 and the screenshot is there, sooner than in 99% of screenshot tools
-- **Light**: about 320 KB, nothing else to install; the capture and drawing core is written in assembly
+- **Fast**: press F1 to start a capture
+- **Light**: about 410 KB, nothing else to install; the capture and drawing core is written in assembly
 - **Pins**: pin a screenshot on top of every other window, so it stays in view while you work
 - **Complete**: screenshots, pins, arrows, text, mosaic, spotlight, magnifier: it is all there
 - **Text recognition**: read the text in a capture, tables included; an optional module that runs entirely on your computer
 - **Long screenshots**: the page is scrolled for you and stitched together as it goes
+- **Record**: select an area and press Ctrl+Shift+R to record it with the pointer into an MP4 (H.264, 30 fps); pause from the bar; the tray menu, or a hotkey you set on the Hotkeys page of Settings, starts a recording straight after you pick the area
 - **Clean**: no ads, open source, no logs, no data collected
 - **Multilingual**: 8 languages, following Windows unless you pick one
 
@@ -54,7 +58,7 @@ To build this edition, run `build.bat` with MinGW-w64. Installer downloads and i
 
 Get the latest installer from [Releases](https://github.com/Warlock0805/sniplite/releases/latest).
 
-There are two portable versions too, with nothing to install: `sniplite_<version>_portable_x64.exe`, and `sniplite_<version>_portable_with_OCR_x64.exe`, which carries the text recognition module.
+The standard portable is `sniplite_<version>_portable_x64.exe`. For offline text recognition, run `sniplite_<version>_portable_with_OCR_x64.exe` from a writable folder. It creates the `ocr/` folder on first use. You can also extract the EXE with 7-Zip and run the `sniplite.exe` inside.
 
 > [!TIP]
 > The icon is at the right end of the taskbar; click the small arrow there if you do not see it. To keep it in view, search Windows Settings for "Other system tray icons" and turn sniplite on.
@@ -65,6 +69,7 @@ There are two portable versions too, with nothing to install: `sniplite_<version
 | --- | --- |
 | **F1** | Capture |
 | **Shift+F1** | Quick capture: the screen under the mouse straight into a file (the folder is set in Settings) |
+| **C** (while capturing) | Copy the color under the cursor |
 | **F3** | Pin the copied image or text to the screen |
 | **Shift+F3** | Hide / show all pins |
 | **F4** | Capture and read the text (with the text recognition module) |
@@ -76,6 +81,12 @@ There are two portable versions too, with nothing to install: `sniplite_<version
 | **Ctrl+O** | Recognize the text of the selection |
 | **Ctrl+Shift+C** | Copy the text of the selection |
 | **Ctrl+L** | Long screenshot: scrolls automatically, click the status text to pause |
+| **Ctrl+R** | Type in the selection's position and size, or pick a preset |
+| **Ctrl+Shift+G** | Open the recording bar in animated GIF mode |
+| **Ctrl+Shift+R** | Open the recording bar (MP4, WMV, or GIF); Enter starts and Esc cancels before starting |
+| **Ctrl+Shift+P** | Pause or resume while recording; the paused time is left out of the video |
+| **Shift+F10** | Open More actions after selecting a region |
+| **Tab / Shift+Tab** | Move between the toolbar buttons after selecting a region. Enter or Space activates the focused button. |
 | **Esc** | Cancel the capture |
 | **Arrow keys**, **W A S D** | Move the cursor or the selection by one pixel; with Shift, by ten |
 | **Wheel** | Capturing: pick a bigger or smaller window; on a pin: zoom |
@@ -84,6 +95,24 @@ There are two portable versions too, with nothing to install: `sniplite_<version
 On a focused pin, use the arrow keys to move one pixel or hold Shift to move 50 pixels. Use `5` through `9` for 50% through 90% zoom and `0` for 100%. Press `R` to rotate or `T` to select a crop, then press Enter to apply it. Esc expands a collapsed pin or closes an expanded pin.
 
 The pin and tray menus have a **Pins list** and **Pin recycle bin**. Select a pin to bring it into view or restore one you closed during the current session. The **Pins** page in Settings controls shortcuts, recycle bin size, startup restore, double-click behavior, and the appearance of inactive pins.
+
+Click a tool on the main toolbar to draw with it. Its second toolbar lets you switch between shapes or pens. For lines and arrows, click the line preview between the width and color controls. Choose a straight line, tapered arrow or uniform arrow in a solid, dashed or dotted style. Settings → Capture lets you choose whether each group remembers its tool.
+
+The three dots select preset sizes. Drag the slider to their right or use the wheel for a custom pixel size. In the image editor, use Ctrl + wheel over the image.
+
+A click on the size label above a selection opens the same box: the position and size in pixels, as `sniplite capture --rect` takes them, and presets such as 1920 × 1080.
+
+With no tool chosen, anything drawn on a capture can be dragged to another place; with the text tool, a click on a text types into it and a drag moves it.
+
+Rectangle and ellipse have **Outline** and **Solid fill** buttons at the right of the property bar. Choose a style before drawing, or select a shape to change it; color and fill changes can be undone. Right-click any of the eight swatches to change its color. To sample from the screenshot, select a swatch, click the eyedropper on the right and click a pixel. Esc or a right-click cancels sampling. The magnifier uses the selected color for its border. You can drag its source and enlarged view separately.
+
+While typing a text, the arrow keys, Home, End and a click move the caret; Shift or a drag selects, and what you type replaces the selection.
+
+With a pin focused, press Space or right-click and choose **Edit image**. Enter applies the changes to the pin and copies the result. Ctrl+T applies the changes to the pin only. Use Ctrl+T to pin a new capture directly and keep your clipboard. Outside a capture, F3 pins the current clipboard.
+
+Capture and copy has no key until you set one on the Hotkeys page of Settings: with it, a selection is copied as soon as the mouse lets go of it, with no tool bar in between. The color picker has no key either until you set one there; it is also in the tray menu, and `sniplite pick` opens it. A click copies the color under the cursor as #RRGGBB, Shift switches between that and R, G, B, and Esc or a right click closes it.
+
+To include controls exposed through Windows UI Automation when selecting an area, choose **Windows and UI elements** under **Settings → Capture → Detect**. Then hover over the target and use the wheel to cycle through the detected areas.
 
 ## FAQ
 
@@ -110,27 +139,43 @@ The parts that have to be fast (capture, composition, drawing and the capture ov
 
 **How do I get the text out of a screenshot?**
 
-Select an area and click the text button (Ctrl+O): the text appears in a panel beside the selection, where you can select, edit and copy it. A table keeps its columns and pastes into a spreadsheet as cells, or as Markdown if you prefer. Ctrl+Shift+C copies the text straight away. It needs the text recognition module (12 MB; PaddleOCR PP-OCRv6 models on ONNX Runtime, running entirely on your computer): install it on the OCR page of Settings, tick it in the installer, or use the portable version with OCR. Until it is installed, the text buttons are not shown. F4 and Shift+F4 start a capture that reads or copies the text right away.
+Select an area and choose **Recognize text**, or press Ctrl+O: the text appears in a panel beside the selection, where you can select, edit and copy it. A table keeps its columns and pastes into a spreadsheet as cells, or as Markdown if you prefer. Ctrl+Shift+C copies the text straight away. It needs the text recognition module (12 MB; PaddleOCR PP-OCRv6 models on ONNX Runtime, running entirely on your computer): install it in Settings → OCR, tick it in the installer, or use the portable version with OCR. The text actions appear on the toolbar once the module is installed. F4 and Shift+F4 start a capture that reads or copies the text right away.
 
 **How do I take a long screenshot?**
 
 Select the area and press Ctrl+L: sniplite scrolls the page for you and stitches it as it goes. Click the status text on the bar to pause or resume, or scroll the page yourself. A strip beside the area shows the result so far. Enter copies it and Esc cancels; you can also save it, pin it or read its text.
 
+Click the pencil on the long screenshot bar to edit the stitched image. Use the wheel to pan vertically and hold Shift to pan horizontally. Changing the view merges its annotations into the working copy, so Undo applies to the current view. Saving keeps the full image dimensions.
+
+**How do I record the screen?**
+
+Choose MP4 (H.264), WMV (WMV9), or GIF on the recording bar, or set your default in Settings → Recording. Ctrl+Shift+G opens the bar directly in GIF mode.
+
+Select an area and press Ctrl+Shift+R (or Ctrl+Shift+G for GIF): a hollow frame lets you adjust the region and the recording bar gives quick toggles for format (MP4 / WMV / GIF), frame rate, audio source for MP4 (Off / System / Mic / Both), mouse cursor, click highlights, and a 3-second countdown. Press Enter or click Start to begin (click the countdown badge or press Enter to skip it). While recording, the draggable bar shows elapsed time, format, and live file size, with one-click toggles for cursor, mute, pause (`Ctrl+Shift+P`), discard, or stop. Settings → Recording has a separate **Recording save location** (leave it empty to use the default save location); the folder is created when it is gone. Recording prefers DXGI Desktop Duplication (falling back to GDI if unavailable) with Media Foundation (H.264/AAC MP4 or WMV9) or incremental dirty-rect WIC animated GIF output, needs Windows 10 or 11 and covers one monitor at a time; content protected by the hardware (some players, DRM video) shows as black. All recording UI overlays are excluded from the capture.
+
+**How do I pick a color?**
+
+Open the color picker from the tray menu or run `sniplite pick`. Its shortcut is unset by default. To use F2, assign it in **Settings → Hotkeys**. Click to copy a color and keep picking. Shift switches between `#RRGGBB` and `R, G, B`. Esc or a right click closes it. During a capture, C copies the color under the cursor. Built-in editor shortcuts can be reassigned in Settings → Hotkeys → Built-in shortcuts.
+
 **Where are my captures saved?**
 
-Ctrl+S opens the save dialog in the folder you last saved to; the first time, or if that folder is gone, in the default save location if you changed it, else in Pictures. Quick captures (Shift+F1) go straight into the default save location, which is the desktop until you change it on the Capture page of Settings. Tick "Also save each capture as a file" there, and every capture you copy or pin goes into that folder too. Under File name format, on the same page, you pick how the files are named, from a few patterns with the date and time.
+Ctrl+S opens the save dialog in the folder you last saved to; the first time, or if that folder is gone, in the default save location if you changed it, else in Pictures. Quick captures (Shift+F1) go straight into the default save location, which is the desktop until you change it on the Capture page of Settings. Tick "Also save each capture as a file" there, and every capture you copy or pin goes into that folder too. Under File name format, on the same page, you pick how the files are named, from a few patterns with the date and time. Tick "Start the file name with:" below it, and each name begins with the program whose window you captured, as in `Obsidian_sniplite_2026-12-03_10-15-00.png`, or with that window's title, as you choose in the list under it.
 
 **What if the hotkeys get in the way of a game?**
 
-On the Hotkeys page of Settings, tick "Leave the hotkeys to full-screen apps (like games)": while a program that fills its screen is in front, sniplite lets go of its hotkeys and the keys reach that program; they come back when you switch away. Programs that do not run full screen can be added under "Leave the hotkeys to": click Manage, then New to type a file name such as `game.exe`, or Browse to pick the program.
+On the Hotkeys page of Settings, tick "Leave the hotkeys to full-screen apps (like games)": while a program that fills its screen is in front, sniplite lets go of its hotkeys and the keys reach that program; they come back when you switch away. Programs that do not run full screen can be added under "Leave the hotkeys to": click Manage, then New to type a file name such as `game.exe`, or Browse to pick the program. Or choose Disable hotkeys in the tray menu: every hotkey is let go until you choose it again.
 
 **How much memory does it use?**
 
 About 50 MB most of the time, nearly all of it held by the graphics driver, and a little more right after a capture. To use less, choose Low memory on the Capture page of Settings: about 2 MB, with slower captures.
 
+**Can it open straight into a capture, like QQ, and quit afterwards?**
+
+Tick "Capture on opening, quit when done" on the General page of Settings. Then opening sniplite starts a capture at once, and sniplite quits when it is done (after its pins are closed). Started with Windows, it still stays in the tray; hold Shift while opening it for Settings. `sniplite capture --once` does the same from the command line.
+
 **What does it leave on my computer?**
 
-It needs no administrator rights and does not touch the registry. Changing a setting or using the save dialog creates a settings file next to the program. With startup restore enabled, open pins are kept in `sniplite.pins` next to the program. Turning off startup restore deletes that cache.
+sniplite installs for the current user. The installed edition appears in the Windows Settings app list. Preferences are stored in `sniplite.ini`. Its location is shown under **Preferences → General**. With startup restore enabled, open pins are saved in `sniplite.pins` next to the executable.
 
 **How do I change the language?**
 
@@ -138,23 +183,23 @@ sniplite follows the language of Windows. To use another, open Settings from the
 
 **How do I update?**
 
-Once a day sniplite asks GitHub whether there is a newer version. If there is, a notification appears at the bottom right, and one click updates. Only the version number is checked and nothing is uploaded; you can turn this off in Settings. The portable versions do not look for updates: get the new one from [Releases](https://github.com/Warlock0805/sniplite/releases/latest).
+Once a day sniplite asks GitHub whether there is a newer version. If there is, a notification appears at the bottom right, and opens the update page. Updates use the installer from the official GitHub release. You can also download it from Releases. Only the version number is checked and nothing is uploaded; you can turn this off in Settings. The portable versions do not look for updates: get the new one from [Releases](https://github.com/Warlock0805/sniplite/releases/latest).
 
 **How do I uninstall it?**
 
-Click "Uninstall sniplite" in the sniplite folder of the Start menu. The program, its settings and its shortcuts are removed.
+Choose Uninstall sniplite from the Start menu, or uninstall sniplite from Windows Settings. This removes the program, its shortcuts, and the settings and pin cache in the installation folder. Other files you placed there are kept.
 
 **Is there a command line?**
 
-Yes. Run `sniplite help` to see it.
+Run `sniplite.exe help` to see the commands. The portable EXE supports them on its own. Installed copies also include `sniplite.com` for interactive terminals.
 
 ## Settings
 
-<img src="pics/ui/en.png" alt="The six pages of the settings, the shortcut list and the installer">
+<img src="pics/ui/en.png" alt="Color picker preferences">
 
 ## Build it yourself
 
-Install [w64devkit](https://github.com/skeeto/w64devkit) (or another MinGW-w64), add its `bin` folder to PATH and run `build.bat`; the programs appear in the `build` folder. The source is in `src`: the fast parts are assembly files (`.S`), assembled by gcc with the GNU assembler, the rest is C (`.c`). No C runtime is linked, only the system libraries that come with Windows.
+Install [w64devkit](https://github.com/skeeto/w64devkit) (or another MinGW-w64), add its `bin` folder and the [NSIS 3 Unicode](https://nsis.sourceforge.io/) compiler to PATH and run `build.bat`; the programs appear in the `build` folder. The source is in `src`: the fast parts are assembly files (`.S`), assembled by gcc with the GNU assembler, the rest is C (`.c`). No C runtime is linked, only the system libraries that come with Windows.
 
 ## License
 
@@ -162,7 +207,7 @@ Install [w64devkit](https://github.com/skeeto/w64devkit) (or another MinGW-w64),
 
 ## Third-party open source
 
-sniplite itself uses nothing but the system libraries of Windows. The optional text recognition module is the work of others, passed on unchanged with their licenses (they, or links to them, are in the module's `ocr` folder and on the [module's release page](https://github.com/MrTangLuyao/sniplite/releases/tag/ocr-2)):
+sniplite itself uses nothing but the system libraries of Windows. The optional text recognition module is the work of others, passed on unchanged with their licenses (they, or links to them, are in the module's `ocr` folder and on the [module's release page](https://github.com/Warlock0805/sniplite/releases/tag/ocr-2)):
 
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.26.0, Copyright (c) Microsoft Corporation, MIT License
 - The [Microsoft Visual C++](https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files) runtime 14.51.36247 that ONNX Runtime needs (`msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`), Copyright (c) Microsoft Corporation, not open source: redistributed under Microsoft's [license terms](https://visualstudio.microsoft.com/license-terms/)

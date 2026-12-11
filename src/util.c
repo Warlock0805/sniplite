@@ -1,6 +1,56 @@
 /* Small helpers shared by every module (and by the console client). */
 #include "common.h"
+#include "draw.h"
+#include "overlay.h"
+#include "shot.h"
+#include "asm.inc"
+#include "ov_layout.inc"
+#include <limits.h>
 #include <stdarg.h>
+#include <stddef.h>
+
+/* Checked on every build so the x64 offsets stay in step with their C types. */
+#define ASM_FIELD(type, field, offset) _Static_assert(offsetof(type, field) == (offset), #type "." #field)
+#define ASM_SIZE(type, count) _Static_assert(sizeof(type) == (count), #type)
+ASM_FIELD(RECT, left, RC_L);          ASM_FIELD(RECT, top, RC_T);
+ASM_FIELD(RECT, right, RC_R);         ASM_FIELD(RECT, bottom, RC_B);
+ASM_FIELD(POINT, x, PT_X);            ASM_FIELD(POINT, y, PT_Y);
+ASM_SIZE(RECT, RC_SIZE);
+
+ASM_FIELD(Img, bmp, IMG_BMP);         ASM_FIELD(Img, dc, IMG_DC);
+ASM_FIELD(Img, old, IMG_OLD);         ASM_FIELD(Img, px, IMG_PX);
+ASM_FIELD(Img, w, IMG_W);             ASM_FIELD(Img, h, IMG_H);
+ASM_SIZE(Img, IMG_SIZE);
+ASM_FIELD(Str, p, STR_P);             ASM_FIELD(Str, n, STR_N);
+ASM_FIELD(Str, cap, STR_CAP);         ASM_SIZE(Str, STR_SIZE);
+
+ASM_FIELD(Surf, px, SURF_PX);         ASM_FIELD(Surf, stride, SURF_STRIDE);
+ASM_FIELD(Surf, ox, SURF_OX);         ASM_FIELD(Surf, oy, SURF_OY);
+ASM_FIELD(Surf, clip.left, SURF_CL);  ASM_FIELD(Surf, clip.top, SURF_CT);
+ASM_FIELD(Surf, clip.right, SURF_CR); ASM_FIELD(Surf, clip.bottom, SURF_CB);
+ASM_SIZE(Surf, SURF_SIZE);
+
+ASM_FIELD(Tile, rc, TILE_RC);         ASM_FIELD(Tile, bits, TILE_BITS);
+ASM_FIELD(Tile, pitch, TILE_PITCH);   ASM_FIELD(Tile, scale, TILE_SCALE);
+ASM_FIELD(Tile, tex, TILE_TEX);       ASM_FIELD(Tile, ctx, TILE_CTX);
+ASM_FIELD(Tile, gdi, TILE_GDI);       ASM_SIZE(Tile, TILE_BYTES);
+ASM_FIELD(Shot, vx, SHOT_VX);         ASM_FIELD(Shot, vy, SHOT_VY);
+ASM_FIELD(Shot, vw, SHOT_VW);         ASM_FIELD(Shot, vh, SHOT_VH);
+ASM_FIELD(Shot, tile, SHOT_TILE);     ASM_FIELD(Shot, ntile, SHOT_NTILE);
+ASM_FIELD(Shot, gaps, SHOT_GAPS);     ASM_FIELD(Shot, ndxgi, SHOT_NDXGI);
+ASM_FIELD(Shot, grab_ms, SHOT_GRAB_MS);
+ASM_SIZE(Shot, SHOT_BYTES);
+
+ASM_FIELD(ShotShow, hwnd, SHOW_HWND); ASM_FIELD(ShotShow, x, SHOW_X);
+ASM_FIELD(ShotShow, y, SHOW_Y);       ASM_FIELD(ShotShow, w, SHOW_W);
+ASM_FIELD(ShotShow, h, SHOW_H);       ASM_FIELD(ShotShow, poke, SHOW_POKE);
+ASM_SIZE(ShotShow, SHOW_BYTES);
+ASM_FIELD(OvTiming, total, OVT_TOTAL);
+ASM_FIELD(OvTiming, grab, OVT_GRAB);
+ASM_FIELD(OvTiming, windows, OVT_WINDOWS);
+ASM_FIELD(OvTiming, paint, OVT_PAINT);
+ASM_FIELD(OvTiming, focus, OVT_FOCUS);
+ASM_SIZE(OvTiming, OVT_SIZE);
 
 void *mem_alloc(size_t n)
 {
@@ -32,12 +82,16 @@ WCHAR *wcs_dup(const WCHAR *s, int n)
 
 double now_ms(void)
 {
-    static LARGE_INTEGER freq;
+    static LONGLONG cached_hz;
+    LONGLONG hz = __atomic_load_n(&cached_hz, __ATOMIC_RELAXED);
     LARGE_INTEGER c;
-    if (!freq.QuadPart)
-        QueryPerformanceFrequency(&freq);
-    QueryPerformanceCounter(&c);
-    return (double)c.QuadPart * 1000.0 / (double)freq.QuadPart;
+    if (!hz) {
+        if (!QueryPerformanceFrequency(&c) || c.QuadPart <= 0)
+            return (double)GetTickCount64();
+        hz = c.QuadPart;
+        __atomic_store_n(&cached_hz, hz, __ATOMIC_RELAXED);
+    }
+    return QueryPerformanceCounter(&c) ? (double)c.QuadPart * 1000.0 / (double)hz : (double)GetTickCount64();
 }
 
 RECT rect_isect(RECT a, RECT b)
@@ -76,11 +130,15 @@ RECT rect_corners(POINT a, POINT b)
 
 static bool str_reserve(Str *s, int extra)
 {
-    if (s->n + extra + 1 <= s->cap)
+    if (extra > INT_MAX - s->n - 1)
+        return false;
+    int want = s->n + extra + 1;
+    if (want <= s->cap)
         return true;
-    int cap = MAXI(64, s->cap * 2);
-    while (cap < s->n + extra + 1)
+    int cap = MAXI(64, s->cap);
+    while (cap < want && cap <= INT_MAX / 2)
         cap *= 2;
+    cap = MAXI(cap, want);
     WCHAR *p = mem_grow(s->p, (size_t)cap * sizeof(WCHAR));
     if (!p)
         return false;
@@ -128,8 +186,8 @@ void str_add_json(Str *s, const WCHAR *t)
     for (; *t; t++) {
         WCHAR c = *t;
         if (c == L'"' || c == L'\\') {
-            WCHAR e[3] = {L'\\', c, 0};
-            str_add(s, e);
+            WCHAR e[2] = {L'\\', c};
+            str_addn(s, e, 2);
         } else if (c == L'\n') {
             str_add(s, L"\\n");
         } else if (c == L'\r') {
@@ -162,23 +220,6 @@ void str_add_quoted(Str *s, const WCHAR *a)
     for (int i = 0; i < bs * 2; i++) /* backslashes before the closing quote must be doubled */
         str_add(s, L"\\");
     str_add(s, L"\"");
-}
-
-/* A child that inherits the n handles h and no other: an inheritable handle that another thread has open
- * meanwhile, for a child of its own, would otherwise stay open as long as this one lives. */
-bool spawn_inheriting(const WCHAR *exe, WCHAR *cmd, const STARTUPINFOW *si, const HANDLE *h, int n,
-                      PROCESS_INFORMATION *pi)
-{
-    SIZE_T list[16], size = sizeof list; /* room for a list of one attribute */
-    STARTUPINFOEXW x = {*si, (LPPROC_THREAD_ATTRIBUTE_LIST)list};
-    x.StartupInfo.cb = sizeof x;
-    if (!InitializeProcThreadAttributeList(x.lpAttributeList, 1, 0, &size))
-        return false;
-    bool ok = UpdateProcThreadAttribute(x.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, (void *)h,
-                                        n * sizeof *h, NULL, NULL) &&
-              CreateProcessW(exe, cmd, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT, NULL, NULL, &x.StartupInfo, pi);
-    DeleteProcThreadAttributeList(x.lpAttributeList);
-    return ok;
 }
 
 void str_free(Str *s)
@@ -270,20 +311,50 @@ bool arg_eq(const WCHAR *a, const WCHAR *b)
     return CompareStringOrdinal(a, -1, b, -1, TRUE) == CSTR_EQUAL;
 }
 
+int command_path_arg(int argc, WCHAR **argv)
+{
+    if (argc && arg_eq(argv[0], L"capture")) {
+        int opt = capture_option_index(argc, argv, L"--out");
+        return opt && opt + 1 < argc ? opt + 1 : 0;
+    }
+    if (argc && arg_eq(argv[0], L"pin"))
+        for (int i = 1; i < argc; i++)
+            if (argv[i][0] != L'-')
+                return i;
+    return 0;
+}
+
+/* Before leaving the caller's current directory, expand paths that depend on
+ * the per-drive working directory or on a cwd too long to carry in the request. */
+const WCHAR *caller_path(const WCHAR *name, bool have_cwd, WCHAR *full, int cap)
+{
+    if (!name[0] || (have_cwd && (name[1] != L':' || name[2] == L'\\' || name[2] == L'/')))
+        return name;
+    DWORD n = GetFullPathNameW(name, (DWORD)cap, full, NULL);
+    return n && n < (DWORD)cap ? full : NULL;
+}
+
 /* ---- DPI ----------------------------------------------------------------- */
 
 typedef HRESULT(WINAPI *PFN_GetDpiForMonitor)(HMONITOR, int, UINT *, UINT *);
 
+static PFN_GetDpiForMonitor get_dpi;
+
+static BOOL CALLBACK init_dpi(PINIT_ONCE once, void *parameter, void **context)
+{
+    (void)once;
+    (void)parameter;
+    (void)context;
+    HMODULE module = LoadLibraryExW(L"shcore.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (module)
+        get_dpi = (PFN_GetDpiForMonitor)(void *)GetProcAddress(module, "GetDpiForMonitor");
+    return TRUE;
+}
+
 float dpi_scale_of(HMONITOR mon)
 {
-    static PFN_GetDpiForMonitor get_dpi;
-    static bool tried;
-    if (!tried) {
-        tried = true;
-        HMODULE h = LoadLibraryW(L"shcore.dll");
-        if (h)
-            get_dpi = (PFN_GetDpiForMonitor)(void *)GetProcAddress(h, "GetDpiForMonitor");
-    }
+    static INIT_ONCE init = INIT_ONCE_STATIC_INIT;
+    InitOnceExecuteOnce(&init, init_dpi, NULL, NULL);
     UINT x = 0, y = 0;
     if (!get_dpi || !mon || FAILED(get_dpi(mon, 0 /* MDT_EFFECTIVE_DPI */, &x, &y)) || !x)
         x = GetDpiForSystem();
@@ -294,57 +365,6 @@ float dpi_scale_at(POINT pt)
 {
     return dpi_scale_of(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST));
 }
-
-/* ---- Advanced color ------------------------------------------------------ */
-#if !defined(CONSOLE) && !defined(SETUP)
-
-/* DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 (Windows 11 24H2), which older MinGW headers
- * lack. Checked against the Windows headers by tests/shot_check.c. */
-#define GET_ADVANCED_COLOR_INFO_2 15 /* DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2 */
-typedef struct {
-    DISPLAYCONFIG_DEVICE_INFO_HEADER header;
-    UINT32 flags, encoding, bits;
-    UINT32 mode; /* activeColorMode: 0 SDR, 1 WCG (color management), 2 HDR */
-} ColorInfo2;
-_Static_assert(sizeof(ColorInfo2) == 36, "DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2");
-
-/* With advanced color the desktop is composed in a wide color space, and DXGI's legacy
- * duplication hands out that composition made for the display, not the programs' sRGB
- * pixels (#36). */
-bool advanced_color_on(const WCHAR *device)
-{
-    UINT32 np, nm;
-    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &np, &nm) != ERROR_SUCCESS || !np)
-        return false;
-    DISPLAYCONFIG_PATH_INFO *path = mem_alloc(np * sizeof *path + nm * sizeof(DISPLAYCONFIG_MODE_INFO));
-    if (!path)
-        return false;
-    bool on = false;
-    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &np, path, &nm, (DISPLAYCONFIG_MODE_INFO *)(path + np), NULL) ==
-        ERROR_SUCCESS) {
-        int n = 0;
-        while (n < 32 && device[n])
-            n++;
-        for (UINT32 i = 0; i < np; i++) { /* a cloned source has several targets */
-            const DISPLAYCONFIG_PATH_INFO *p = &path[i];
-            DISPLAYCONFIG_SOURCE_DEVICE_NAME src = {
-                {DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof src, p->sourceInfo.adapterId, p->sourceInfo.id}};
-            if (DisplayConfigGetDeviceInfo(&src.header) != ERROR_SUCCESS ||
-                CompareStringOrdinal(src.viewGdiDeviceName, -1, device, n, TRUE) != CSTR_EQUAL)
-                continue;
-            ColorInfo2 c2 = {{GET_ADVANCED_COLOR_INFO_2, sizeof c2, p->targetInfo.adapterId, p->targetInfo.id}};
-            DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO c = {{DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, sizeof c,
-                                                        p->targetInfo.adapterId, p->targetInfo.id}};
-            if (DisplayConfigGetDeviceInfo(&c2.header) == ERROR_SUCCESS)
-                on |= c2.mode != 0;
-            else if (DisplayConfigGetDeviceInfo(&c.header) == ERROR_SUCCESS) /* before 24H2 */
-                on |= c.advancedColorEnabled; /* (wideColorEnforced: set for SDR displays too) */
-        }
-    }
-    mem_free(path);
-    return on;
-}
-#endif
 
 /* ---- Img ----------------------------------------------------------------- */
 
@@ -362,15 +382,12 @@ bool img_create(Img *im, int w, int h)
     bi.bmiHeader.biCompression = BI_RGB;
     void *bits = NULL;
     im->bmp = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-    if (!im->bmp)
-        return false;
-    im->dc = CreateCompatibleDC(NULL);
-    if (!im->dc) {
-        DeleteObject(im->bmp);
-        im->bmp = NULL;
+    im->dc = im->bmp && bits ? CreateCompatibleDC(NULL) : NULL;
+    im->old = im->dc ? SelectObject(im->dc, im->bmp) : NULL;
+    if (!im->old || im->old == HGDI_ERROR) {
+        img_destroy(im);
         return false;
     }
-    im->old = SelectObject(im->dc, im->bmp);
     im->px = bits;
     im->w = w;
     im->h = h;
@@ -380,10 +397,78 @@ bool img_create(Img *im, int w, int h)
 void img_destroy(Img *im)
 {
     if (im->dc) {
-        SelectObject(im->dc, im->old);
+        if (im->old && im->old != HGDI_ERROR)
+            SelectObject(im->dc, im->old);
         DeleteDC(im->dc);
     }
     if (im->bmp)
         DeleteObject(im->bmp);
     memset(im, 0, sizeof *im);
 }
+
+#if !defined(CONSOLE) && !defined(SETUP)
+void win_set_hollow_rgn(HWND hwnd, int w, int h, int t)
+{
+    if (!hwnd || w <= 0 || h <= 0 || t <= 0)
+        return;
+    HRGN ring = CreateRectRgn(0, 0, w + 2 * t, h + 2 * t);
+    HRGN hole = CreateRectRgn(t, t, t + w, t + h);
+    if (ring && hole) {
+        CombineRgn(ring, ring, hole, RGN_DIFF);
+        DeleteObject(hole);
+        SetWindowRgn(hwnd, ring, TRUE);
+    } else {
+        if (ring)
+            DeleteObject(ring);
+        if (hole)
+            DeleteObject(hole);
+    }
+}
+
+HWND win_make_frame(const WCHAR *cls, RECT rc, int t, DWORD extra_ex)
+{
+    int w = rc.right - rc.left, h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0 || t <= 0)
+        return NULL;
+    HWND wnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | extra_ex, cls, L"sniplite",
+                               WS_POPUP, rc.left - t, rc.top - t, w + 2 * t, h + 2 * t, NULL, NULL,
+                               GetModuleHandleW(NULL), NULL);
+    if (!wnd)
+        return NULL;
+    SetWindowDisplayAffinity(wnd, 0x11); /* WDA_EXCLUDEFROMCAPTURE */
+    if (extra_ex & WS_EX_LAYERED)
+        SetLayeredWindowAttributes(wnd, 0, 255, LWA_ALPHA);
+    win_set_hollow_rgn(wnd, w, h, t);
+    return wnd;
+}
+
+void win_move_frame(HWND hwnd, RECT rc, int t)
+{
+    int w = rc.right - rc.left, h = rc.bottom - rc.top;
+    if (!hwnd || w <= 0 || h <= 0 || t <= 0)
+        return;
+    SetWindowPos(hwnd, HWND_TOPMOST, rc.left - t, rc.top - t, w + 2 * t, h + 2 * t,
+                 SWP_NOACTIVATE | SWP_NOZORDER);
+    win_set_hollow_rgn(hwnd, w, h, t);
+}
+
+bool theme_is_dark(int theme_setting)
+{
+    if (theme_setting == 2) /* THEME_DARK */
+        return true;
+    if (theme_setting == 1) /* THEME_LIGHT */
+        return false;
+    typedef LSTATUS(WINAPI *PFN_RegGetValueW)(HKEY, LPCWSTR, LPCWSTR, DWORD, LPDWORD, PVOID, LPDWORD);
+    static PFN_RegGetValueW get;
+    if (!get) {
+        HMODULE k = GetModuleHandleW(L"kernelbase.dll");
+        if (k)
+            get = (PFN_RegGetValueW)(void *)GetProcAddress(k, "RegGetValueW");
+    }
+    DWORD light = 1, n = sizeof light;
+    if (get && get(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                   L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &light, &n) == ERROR_SUCCESS)
+        return !light;
+    return false;
+}
+#endif

@@ -51,14 +51,7 @@
 
 /* ---- data ----------------------------------------------------------------------------- */
 
-/* Which of the two orders the toolbar has, and how many entries that is. Set by
- * ocr_refresh (ocr_ui.c) when the module comes or goes, never while capturing. */
         .section .data$ov_base,"dw"
-        .balign 8
-        .globl tb_order
-tb_order:       .quad kTbOrder
-        .globl tb_count
-tb_count:       .long TB_ITEMS
         .balign 8
         .globl ui_pal
 ui_pal:         .quad kPalLight         /* the bars' colors: light until main.c says dark */
@@ -100,17 +93,6 @@ O:      .space OV_BYTES
 .Lf_1_05:       .long 0x3F866666        /* 1.05f */
 .Lf_1_25:       .long 0x3FA00000        /* 1.25f */
 
-        .globl kTbOrder
-kTbOrder:       .long T_RECT, T_ELLIPSE, T_LINE, T_ARROW, T_PEN, T_MARKER, T_MOSAIC, T_TEXT, T_NUMBER, T_SPOT, T_LENS
-                .long -1, B_UNDO, B_REDO, -1, B_LONG, B_OCR, B_OCRCOPY, B_PIN, B_SAVE, B_CLOSE, B_OK
-/* the same without the two text buttons: while the text recognition module is not installed */
-        .globl kTbPlain
-kTbPlain:       .long T_RECT, T_ELLIPSE, T_LINE, T_ARROW, T_PEN, T_MARKER, T_MOSAIC, T_TEXT, T_NUMBER, T_SPOT, T_LENS
-                .long -1, B_UNDO, B_REDO, -1, B_LONG, B_PIN, B_SAVE, B_CLOSE, B_OK
-.Ltb_end:
-        .if kTbPlain - kTbOrder - 4 * TB_ITEMS || .Ltb_end - kTbPlain - 4 * (TB_ITEMS - 2)
-        .error "TB_ITEMS is not the number of entries of kTbOrder, or kTbPlain has not two less"
-        .endif
 /* the bars' colors, by P_* (ov_layout.inc) */
         .globl kPalLight
 kPalLight:      .long 0xF7F7F7, 0xBDBDBD, 0xD0D0D0, 0xCCE4F7, 0xE5E5E5, 0xD4D4D4, 0x333333, 0x005FB8, 0xB4B4B4, 0x107C10
@@ -118,8 +100,11 @@ kPalLight:      .long 0xF7F7F7, 0xBDBDBD, 0xD0D0D0, 0xCCE4F7, 0xE5E5E5, 0xD4D4D4
         .globl kPalDark
 kPalDark:       .long 0x2B2B2B, 0x4F4F4F, 0x4A4A4A, 0x1F4E79, 0x3D3D3D, 0x4A4A4A, 0xE4E4E4, 0x8CC8FF, 0x6A6A6A, 0x6CCB5F
                 .long 0x000000, 0x7A7A7A, 0x8CC8FF, 0x767676, 0x2B2B2B, 0x5A5A5A, 0xF0F0F0, 0xCFCFCF, 0xFFB060, 0x60B0FF
+        .section .data$ov_colors,"dw"
+        .balign 4
         .globl kColors
-kColors:        .long 0xE53935, 0xFB8C00, 0xFDD835, 0x43A047, 0x1E88E5, 0x8E24AA, 0x000000, 0xFFFFFF
+kColors:        .long OV_DEFAULT_COLORS
+        .section .rdata$ov_base,"dr"
 /* tool_px indexes these five as one table: keep them together, in this order */
         .globl kStroke
 kStroke:        .long 2, 4, 8
@@ -371,6 +356,27 @@ FUNC mon_rect_at
         ALLOC 32
         ENDPROLOG
         mov rbx, rcx
+        cmp byte ptr [rip + image_edit_live], 0
+        je .Lmr_pick
+        call image_edit_mon_rect
+        mov rax, rbx
+        add rsp, 32
+        pop rbx
+        ret
+.Lmr_pick:
+        cmp byte ptr o(OV_PICK_SMALL), 0
+        je .Lmr_tile
+        mov eax, dword ptr o(OV_PICK_MON + RC_R)
+        cmp eax, dword ptr o(OV_PICK_MON + RC_L)
+        jle .Lmr_tile
+        lea rdx, o(OV_PICK_MON)          /* the picker's tile is not a monitor */
+        movdqu xmm0, xmmword ptr [rdx]
+        movdqu xmmword ptr [rbx], xmm0
+        mov rax, rbx
+        add rsp, 32
+        pop rbx
+        ret
+.Lmr_tile:
         lea rcx, o(OV_SHOT)
         call shot_tile_at
         cdqe
@@ -501,7 +507,7 @@ FUNC ring_w
         ret
 ENDF
 
-/* rax = CreateFontW(ecx, 0, 0, 0, edx, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+/* rax = CreateFontW(ecx, 0, 0, 0, edx, r9d, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
  * CLIP_DEFAULT_PRECIS, r8d, DEFAULT_PITCH, the font of the language in use) */
 SFUNC ovb_font
 #ifdef OB_TEST                          /* a global name, for tracing in tests */
@@ -512,8 +518,8 @@ ovb_font_t:
         ENDPROLOG
         mov dword ptr [rsp + 32], edx   /* weight */
         xor eax, eax
-        mov dword ptr [rsp + 40], eax   /* italic, underline, strike-out */
-        mov dword ptr [rsp + 48], eax
+        mov dword ptr [rsp + 40], r9d   /* italic */
+        mov dword ptr [rsp + 48], eax   /* underline, strike-out */
         mov dword ptr [rsp + 56], eax
         mov dword ptr [rsp + 64], OB_DEFAULT_CHARSET
         mov dword ptr [rsp + 72], eax   /* OUT_DEFAULT_PRECIS */
@@ -530,8 +536,8 @@ ovb_font_t:
         ret
 ENDF
 
-/* HFONT get_font(int px, bool bold): cached in O.fonts (6 entries; when full,
- * the first is replaced) */
+/* HFONT get_font(int px, int flags): cached in O.fonts (6 entries; when full,
+ * the first is replaced). flags: bit 0 = bold, bit 1 = italic */
 FUNC get_font
         PUSHREG rbx
         PUSHREG rsi
@@ -540,6 +546,7 @@ FUNC get_font
         ENDPROLOG
         mov esi, ecx
         movzx edi, dl
+        and edi, TEXT_FONT_MASK
         lea rbx, o(OV_FONTS)
         xor eax, eax                    /* entry offset */
         mov r9, -1                      /* first free entry */
@@ -572,9 +579,11 @@ FUNC get_font
         neg ecx
         mov edx, OB_FW_NORMAL
         mov eax, OB_FW_BOLD
-        test edi, edi
+        test edi, TEXT_BOLD
         cmovnz edx, eax
         mov r8d, OB_ANTIALIASED_QUALITY
+        mov r9d, edi
+        shr r9d, 1
         call ovb_font
         mov dword ptr [rbx + OB_FONT_PX], esi
         mov byte ptr [rbx + OB_FONT_BOLD], dil
@@ -623,6 +632,7 @@ FUNC free_fonts
         cmp rbx, rax
         jb .Lff_memo
         mov dword ptr [rip + .Ltc_next], 0
+        call ov_text_free
         add rsp, 32
         pop rbx
         ret
@@ -659,6 +669,7 @@ FUNC ensure_ui_font
         neg ecx
         mov edx, OB_FW_NORMAL
         mov r8d, OB_CLEARTYPE_QUALITY
+        xor r9d, r9d
         call ovb_font
         mov qword ptr o(OV_FONT_UI), rax
         mov eax, dword ptr o(OV_S)
@@ -700,14 +711,16 @@ FUNC text_size
         ret
 ENDF
 
-/* int tool_px(int tool, int idx): the tool's size table entry, scaled; the magnifier's
- * factor, 2, 3 or 4 at any scale; 0 for the spotlight, which has no size */
+/* int tool_px(int tool, int idx): DPI-scaled pixel size, or the initial optical
+ * zoom for a lens. The spotlight has no size. */
 FUNC tool_px
         ENDPROLOG
         xor r8d, r8d
+        cmp ecx, T_STAR
+        je 1f
         cmp ecx, T_SPOT
         jb 1f
-        lea eax, [rdx + LENS_Z0]
+        mov eax, LENS_DEFAULT
         cmove eax, r8d
         ret
 1:      lea eax, [rcx - T_PEN]          /* marker, mosaic, text, number: tables 1..4 */
@@ -756,9 +769,16 @@ ENDF
 
 /* void update_scale(void): O.s from the monitor under the cursor (editing: under
  * the selection's bottom-right corner) */
-FUNC update_scale
+HFUNC update_scale, 0
         ALLOC 40
         ENDPROLOG
+        cmp byte ptr [rip + image_edit_live], 0
+        je 2f
+        call image_edit_scale
+        movss dword ptr o(OV_S), xmm0
+        add rsp, 40
+        jmp ensure_ui_font
+2:
         mov edx, dword ptr o(OV_CUR + PT_X)
         mov r8d, dword ptr o(OV_CUR + PT_Y)
         cmp dword ptr o(OV_PHASE), PH_EDIT
@@ -955,7 +975,7 @@ ENDF
 #define UC_R 32                         /* RECT from GetWindowRect */
 #define UC_CP 48                        /* POINT for ScreenToClient */
 #define UC_KIDS 64                      /* RECT kids[12] */
-FUNC update_chain
+HFUNC update_chain, 16
         cmp byte ptr o(OV_DETECT), DETECT_ELEMENTS
         je snap_update                  /* snap.c: the elements UI Automation knows as well */
         PUSHREG rbx
@@ -1225,7 +1245,9 @@ FUNC text_box
 .Ltb_measure:
         mov dword ptr [rsp + TB_FAIL], 0
         mov ecx, dword ptr [rsp + TB_PX]
-        xor edx, edx
+        mov edx, ecx
+        shr edx, 16
+        and ecx, 0xFFFF
         call get_font
         test rax, rax
         setz byte ptr [rsp + TB_FAIL]
@@ -1400,7 +1422,15 @@ FUNC anno_bounds
         jle .Lab_zero
         mov r11, qword ptr [rdx + AN_PT]
         mov ecx, dword ptr [rdx + AN_TOOL]
-        cmp ecx, T_TEXT
+        cmp ecx, T_LENS
+        jne 1f
+        mov rcx, rbx
+        call ov_lens_bounds
+        add rsp, AB_FRAME
+        pop rsi
+        pop rbx
+        ret
+1:      cmp ecx, T_TEXT
         je .Lab_text
         cmp ecx, T_PEN
         je .Lab_pen
@@ -1453,27 +1483,27 @@ FUNC anno_bounds
         mov ecx, dword ptr [rsi + AN_SIZE]
         add ecx, 3
         jmp .Lab_inflate
-.Lab_text:                              /* glyphs like j and f overhang the measured box */
+.Lab_text:                              /* glyphs like j, f, italic slant and shadow reach past text_box */
         lea rcx, [rsp + AB_TMP]
         mov rdx, qword ptr [rsi + AN_TEXT]
         mov r8d, dword ptr [rsi + AN_NTEXT]
         mov r9, qword ptr [r11]
-        mov eax, dword ptr [rsi + AN_SIZE]
+        mov eax, dword ptr [rsi + AN_NUM]
+        and eax, TEXT_FONT_MASK
+        shl eax, 16
+        or eax, dword ptr [rsi + AN_SIZE]
         mov dword ptr [rsp + 32], eax
         mov qword ptr [rsp + 40], 0
         mov qword ptr [rsp + 48], 0
         call text_box
+        mov ecx, dword ptr [rsi + AN_SIZE]
+        mov edx, dword ptr [rsi + AN_NUM]
+        call ov_text_pad
+        mov ecx, eax
         mov eax, dword ptr [rsp + AB_TMP + RC_L]
         mov edx, dword ptr [rsp + AB_TMP + RC_T]
         mov r8d, dword ptr [rsp + AB_TMP + RC_R]
         mov r9d, dword ptr [rsp + AB_TMP + RC_B]
-        mov ecx, dword ptr [rsi + AN_SIZE]
-        mov r10d, ecx                   /* size / 4, rounded toward zero */
-        sar r10d, 31
-        shr r10d, 30
-        add ecx, r10d
-        sar ecx, 2
-        add ecx, 2
         jmp .Lab_inflate
 .Lab_pen:
         /* the union of every point's pixel: min/max over the points, 2 per step.
@@ -1624,7 +1654,9 @@ FUNC text_draw
         mov edi, r8d
         mov r12, r9
         mov ecx, dword ptr [rsp + TD_PX]
-        xor edx, edx
+        mov edx, ecx
+        shr edx, 16
+        and ecx, 0xFFFF
         call get_font
         mov rcx, rbx
         mov rdx, rax
@@ -1717,10 +1749,12 @@ FUNC anno_render
         je .Lar_rect
         cmp ecx, T_ELLIPSE
         je .Lar_ellipse
+        cmp ecx, T_STAR
+        je .Lar_star
         cmp ecx, T_MOSAIC
         je .Lar_box
         cmp ecx, T_LENS
-        je .Lar_box
+        je .Lar_lens
         cmp ecx, T_SPOT
         jne .Lar_ret
         call spot_top                   /* the layer: the clip dimmed but for every spotlight */
@@ -1761,17 +1795,29 @@ FUNC anno_render
         mov rdx, r12
         lea r8, [rsp + AR_RC]
         mov r9d, dword ptr [rbx + AN_SIZE]
-        cmp dword ptr [rbx + AN_TOOL], T_LENS
-        je 5f
+        mov eax, dword ptr [rbx + AN_MOSAIC_SEED]
+        test eax, eax
+        jz .Lar_pixelate
+        mov rdx, r8                     /* area, block size, seed; no source pixels */
+        mov r8d, r9d
+        mov r9d, eax
+        call d_random_mosaic
+        jmp .Lar_ret
+.Lar_pixelate:
         call d_mosaic
         jmp .Lar_ret
-5:      call d_lens                     /* leaves the RECT as it is: */
-        call border_t                   /* the frame goes inside it */
-        mov rcx, rsi
-        lea rdx, [rsp + AR_RC]
-        mov r8d, eax
-        mov r9d, dword ptr [rbx + AN_COLOR]
-        call d_frame
+.Lar_lens:
+        call border_t
+        mov rcx, rbx
+        mov rdx, rsi
+        mov r8, r12
+        mov r9d, eax
+        call ov_lens_draw
+        jmp .Lar_ret
+.Lar_star:
+        mov rcx, rbx
+        mov rdx, rsi
+        call ov_style_star
         jmp .Lar_ret
 .Lar_rect:
         CORNERS eax, edx, r8d, r9d, r11, r13, ecx
@@ -1781,9 +1827,30 @@ FUNC anno_render
         lea rdx, [rsp + AR_RC]
         mov r8d, dword ptr [rbx + AN_SIZE]
         mov r9d, dword ptr [rbx + AN_COLOR]
+        cmp dword ptr [rbx + AN_FILL], 0
+        je .Lar_rect_outline
+        cmp dword ptr [rbx + AN_FILL], 1
+        jne .Lar_rect_bordered
+        mov r8d, r9d
+        call d_fill
+        jmp .Lar_ret
+.Lar_rect_bordered:
+        mov r8, rdx
+        mov rdx, rsi
+        mov rcx, rbx
+        call ov_style_bordered_rect
+        jmp .Lar_ret
+.Lar_rect_outline:
         call d_frame
         jmp .Lar_ret
 .Lar_ellipse:
+        cmp dword ptr [rbx + AN_FILL], 0
+        je .Lar_ellipse_outline
+        mov rcx, rbx
+        mov rdx, rsi
+        call ov_style_ellipse
+        jmp .Lar_ret
+.Lar_ellipse_outline:
         CORNERS eax, edx, r8d, r9d, r11, r13, ecx
         xorps xmm4, xmm4
         cvtsi2ss xmm4, dword ptr [rbx + AN_SIZE]        /* w */
@@ -1834,10 +1901,19 @@ FUNC anno_render
         mov rcx, rsi
         cmp dword ptr [rbx + AN_TOOL], T_ARROW
         je 1f
+        mov eax, dword ptr [rbx + AN_NUM]
+        test eax, eax
+        jz 2f
+        mov dword ptr [rsp + 56], eax
+        call ov_styled_line
+        jmp .Lar_ret
+2:
         mov dword ptr [rsp + 56], 255
         call d_line
         jmp .Lar_ret
-1:      call d_arrow
+1:      mov eax, dword ptr [rbx + AN_NUM]
+        mov dword ptr [rsp + 56], eax
+        call d_arrow
         jmp .Lar_ret
 .Lar_pen:
         lea ecx, [r10 + r10]
@@ -1884,22 +1960,31 @@ FUNC anno_render
         mov dword ptr [rsp + 48], 0
         cmp dword ptr [rbx + AN_TOOL], T_PEN
         je 5f
-        mov dword ptr [rsp + 40], 230   /* marker: multiplied */
+        mov eax, dword ptr [rbx + AN_NUM]
+        test eax, eax
+        jnz .Lar_marker_alpha
+        mov eax, 230                    /* an unmodified marker uses 90% */
+.Lar_marker_alpha:
+        mov dword ptr [rsp + 40], eax
         mov dword ptr [rsp + 48], 1
 5:      mov rcx, rsi
         call d_polyline
         jmp .Lar_ret
 .Lar_text:
-        mov rcx, rdi
-        mov rdx, qword ptr [rbx + AN_TEXT]
-        mov r8d, dword ptr [rbx + AN_NTEXT]
-        mov r9, qword ptr [r11]
+        mov rcx, rsi
+        mov rdx, rdi
+        mov r8, qword ptr [rbx + AN_TEXT]
+        mov r9d, dword ptr [rbx + AN_NTEXT]
+        mov rax, qword ptr [r11]
+        mov qword ptr [rsp + 32], rax
         mov eax, dword ptr [rbx + AN_SIZE]
-        mov dword ptr [rsp + 32], eax
-        mov eax, dword ptr [rbx + AN_COLOR]
         mov dword ptr [rsp + 40], eax
-        call text_draw
-        jmp .Lar_flush
+        mov eax, dword ptr [rbx + AN_COLOR]
+        mov dword ptr [rsp + 48], eax
+        mov eax, dword ptr [rbx + AN_NUM]
+        mov dword ptr [rsp + 56], eax
+        call ov_text_draw
+        jmp .Lar_ret
 .Lar_number:
         movq xmm0, qword ptr [r11]
         cvtdq2ps xmm0, xmm0
@@ -2131,6 +2216,8 @@ FUNC anno_same
         mov r9, qword ptr [rcx + AN_PT]
         mov r10, qword ptr [rdx + AN_PT]
         MEMEQ .Las_no
+        cmp dword ptr [rcx + AN_TOOL], T_LENS   /* the two text/number fields contain the display position */
+        je .Las_yes
         movsxd r8, dword ptr [rcx + AN_NTEXT]
         test r8d, r8d
         jz .Las_yes
@@ -2273,8 +2360,6 @@ FUNC canvas_build
         ENDPROLOG
         mov ebx, ecx
         mov byte ptr o(OV_CANVAS_OK), 0
-        lea rcx, o(OV_CANVAS)
-        call img_destroy
         inc dword ptr o(OV_CANVAS_VER)
         xorps xmm0, xmm0
         test bl, bl
@@ -2282,6 +2367,7 @@ FUNC canvas_build
         cmp dword ptr o(OV_NANN), 0
         jle 2f
 1:      movdqu xmm0, xmmword ptr o(OV_SEL)
+        movdqu xmmword ptr [rip + ov_lens_canvas_area], xmm0
         cmp bl, 2
         jne 2f
         pshufd xmm1, xmm0, 0x4E
@@ -2342,12 +2428,31 @@ FUNC canvas_build
         STORE_RECT rcx, eax, edx, r8d, r9d
         sub r8d, eax
         sub r9d, edx
+        cmp qword ptr o(OV_CANVAS + IMG_DC), 0
+        je .Lcb_create
+        cmp r8d, dword ptr o(OV_CANVAS + IMG_W)
+        jne .Lcb_resize
+        cmp r9d, dword ptr o(OV_CANVAS + IMG_H)
+        jne .Lcb_resize
+        /* Picking or undoing often keeps the same rectangle. Drain any queued
+         * GDI drawing before shot_copy overwrites the DIB from the CPU. */
+        API GdiFlush
+        jmp .Lcb_pixels
+.Lcb_resize:
+        lea rcx, o(OV_CANVAS)
+        call img_destroy
+        mov r8d, dword ptr [rsp + CB_R + RC_R]
+        sub r8d, dword ptr [rsp + CB_R + RC_L]
+        mov r9d, dword ptr [rsp + CB_R + RC_B]
+        sub r9d, dword ptr [rsp + CB_R + RC_T]
+.Lcb_create:
         mov edx, r8d
         mov r8d, r9d
         lea rcx, o(OV_CANVAS)
         call img_create
         test al, al
         jz .Lcb_false
+.Lcb_pixels:
         movdqa xmm0, xmmword ptr [rsp + CB_R]
         movdqu xmmword ptr o(OV_CRECT), xmm0
         movdqa xmmword ptr [rsp + CB_COPY], xmm0
@@ -2389,6 +2494,8 @@ FUNC canvas_build
         mov eax, 1
         jmp .Lcb_ret
 .Lcb_false:
+        lea rcx, o(OV_CANVAS)
+        call img_destroy
         xor eax, eax
 .Lcb_ret:
         add rsp, 128

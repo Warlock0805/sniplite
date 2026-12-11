@@ -385,6 +385,7 @@ FUNC d_fill
         mov rax, r9
         mov r8d, r10d
         shr r8d, 2
+        .p2align 4                      /* the store loop in one 16-byte block: its speed is not left to the size of the code before it */
 .Lfi_4:
         movdqu xmmword ptr [rax], xmm0
         add rax, 16
@@ -3422,9 +3423,9 @@ FUNC d_convex
         ret
 ENDF
 
-/* ---- void d_arrow(const Surf *s, float x0, float y0, float x1, float y1, float w, uint32_t c)
- * rcx = s, xmm1 = x0, xmm2 = y0, xmm3 = x1, then y1, w, c on the stack.
- * Tapered arrow: a thin-tailed shaft trapezoid unioned with a triangular head. */
+/* ---- void d_arrow(const Surf *s, float x0, float y0, float x1, float y1, float w, uint32_t c, int style)
+ * rcx = s, xmm1 = x0, xmm2 = y0, xmm3 = x1, then y1, w, c, style on the stack.
+ * A tapered or constant-width shaft unioned with a triangular head. */
 
 #define AR_N 0x198
 #define AR_ARG(o) (AR_N + 64 + (o))
@@ -3526,6 +3527,13 @@ FUNC d_arrow
         mulss xmm8, dword ptr [rip + .Lv_half]
         movaps xmm14, xmm13
         maxss xmm14, xmm8                       /* t1 */
+        test byte ptr [rsp + AR_ARG(64)], 1     /* low bit selects a uniform shaft */
+        je 2f
+        movaps xmm8, xmm11                      /* keep a visible head on short, thick arrows */
+        mulss xmm8, dword ptr [rip + .Lv_half]
+        minss xmm14, xmm8
+        movaps xmm13, xmm14                     /* same half-width at both ends */
+2:
         /* ex = x1 - ux * head * 0.6, ey likewise */
         movaps xmm8, xmm4
         mulss xmm8, xmm7
@@ -3570,6 +3578,15 @@ FUNC d_arrow
         movaps xmm15, xmm10
         subss xmm15, xmm11
         movss dword ptr [rsp + AR_ALL + 44], xmm15
+        mov r8d, dword ptr [rsp + AR_ARG(64)]
+        shr r8d, 1
+        jz .Lar_solid
+        mov rcx, rbx
+        lea rdx, [rsp + AR_ALL]
+        mov r9d, dword ptr [rsp + AR_ARG(56)]
+        call ov_patterned_arrow
+        jmp .Lar_done
+.Lar_solid:
         /* edges of both parts */
         lea rcx, [rsp + AR_ALL]
         mov edx, 3
@@ -3731,7 +3748,7 @@ ENDF
 #define IC_XMM 0xC0
 
 FUNC d_icon
-        cmp edx, 21
+        cmp edx, (.Lic_table_end - .Lic_table) / 8 - 1
         ja .Lic_ret0
         PUSHREG rbx
         PUSHREG rsi
@@ -3898,6 +3915,11 @@ ENDF
 .Lic_table:                             /* by icon id (draw.h); the mosaic is special */
         .quad .Lic_rect, .Lic_ellipse, .Lic_line, .Lic_arrow, .Lic_pen, .Lic_marker, 0
         .quad .Lic_text, .Lic_number, .Lic_spot, .Lic_lens, .Lic_undo, .Lic_redo, .Lic_pin, .Lic_save
-        .quad .Lic_close, .Lic_ok, .Lic_ocr, .Lic_ocrcopy, .Lic_long, .Lic_front, .Lic_back
+        .quad .Lic_close, .Lic_ok, .Lic_ocr, .Lic_ocrcopy, .Lic_long, .Lic_front, .Lic_back, .Lic_rec, .Lic_gif, .Lic_more
+        .quad .Lic_random_mosaic, .Lic_sampler
+        .quad .Lic_play, .Lic_pause, .Lic_stop, .Lic_trash, .Lic_cursor, .Lic_volume, .Lic_volume_off
+        .quad .Lic_mic, .Lic_mic_off
+        .quad .Lic_star, .Lic_arrow_uniform
+.Lic_table_end:
         .balign 4
 #include "draw_icons.inc"

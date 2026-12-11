@@ -36,11 +36,11 @@ The pin interactions were adapted from SETUNA2 to sniplite’s C and Win32 imple
 - Restore open pins on the next launch with their position, scale, opacity, and collapsed state.
 - Set pin shortcuts, recycle bin capacity, startup restore, and inactive or hover appearance under **Settings → Pins**.
 
-To build this edition, run `build.bat` with MinGW-w64. Installer downloads and in-app updates use this fork’s [Releases](https://github.com/Warlock0805/sniplite/releases). The optional OCR module is fetched from the upstream OCR release.
+Installer downloads and in-app updates use this fork’s releases. The optional OCR module comes from upstream. [Releases](https://github.com/Warlock0805/sniplite/releases)
 
 ### Syncing with upstream
 
-`main` tracks upstream sniplite. `pin-enhancements` contains this fork’s pin changes. After updating `main`, merge it into `pin-enhancements`, resolve any conflicts, and build and test before pushing. [GitHub’s guide to syncing a fork](https://docs.github.com/en/pull-requests/how-tos/work-with-forks/syncing-a-fork)
+The maintenance guide covers branch synchronization and release packaging. [Maintenance guide (Chinese)](docs/MAINTENANCE.zh-CN.md)
 
 ## Features
 
@@ -94,13 +94,15 @@ The standard portable is `sniplite_<version>_portable_x64.exe`. For offline text
 
 On a focused pin, use the arrow keys to move one pixel or hold Shift to move 50 pixels. Use `5` through `9` for 50% through 90% zoom and `0` for 100%. Press `R` to rotate or `T` to select a crop, then press Enter to apply it. Esc expands a collapsed pin or closes an expanded pin.
 
-The pin and tray menus have a **Pins list** and **Pin recycle bin**. Select a pin to bring it into view or restore one you closed during the current session. The **Pins** page in Settings controls shortcuts, recycle bin size, startup restore, double-click behavior, and the appearance of inactive pins.
+The pin and tray menus have a **Pins list** and **Pin recycle bin**. Select a pin to bring it into view or restore one you closed during the current session. **Settings → Pins** controls shortcuts for the focused pin, recycle bin size, startup restore, double-click behavior, and the appearance of inactive pins. Global pin commands, such as opening the pins list, are under **Settings → Hotkeys**.
 
 Click a tool on the main toolbar to draw with it. Its second toolbar lets you switch between shapes or pens. For lines and arrows, click the line preview between the width and color controls. Choose a straight line, tapered arrow or uniform arrow in a solid, dashed or dotted style. Settings → Capture lets you choose whether each group remembers its tool.
 
 The three dots select preset sizes. Drag the slider to their right or use the wheel for a custom pixel size. In the image editor, use Ctrl + wheel over the image.
 
 A click on the size label above a selection opens the same box: the position and size in pixels, as `sniplite capture --rect` takes them, and presets such as 1920 × 1080.
+
+To rotate a selection, move the pointer outside a corner until the rotate cursor appears, then drag. Hold Shift to snap to multiples of 45°.
 
 With no tool chosen, anything drawn on a capture can be dragged to another place; with the text tool, a click on a text types into it and a drag moves it.
 
@@ -183,7 +185,7 @@ sniplite follows the language of Windows. To use another, open Settings from the
 
 **How do I update?**
 
-Once a day sniplite asks GitHub whether there is a newer version. If there is, a notification appears at the bottom right, and opens the update page. Updates use the installer from the official GitHub release. You can also download it from Releases. Only the version number is checked and nothing is uploaded; you can turn this off in Settings. The portable versions do not look for updates: get the new one from [Releases](https://github.com/Warlock0805/sniplite/releases/latest).
+The installed edition checks for a new version once a day. The notification opens the update page, which uses this fork’s installer. You can turn the check off in Settings. Download new portable editions directly from the release page. [Latest release](https://github.com/Warlock0805/sniplite/releases/latest)
 
 **How do I uninstall it?**
 

@@ -1025,6 +1025,7 @@ typedef struct {
     int phase;
     int how;                  /* END_*: what came of it so far */
     RECT r;                   /* the selection on the screen; empty when none was made */
+    int image_w, image_h;     /* a rotated selection's output can differ from its screen bounds */
     bool clip, pin, folder;   /* the outputs asked for in place of the copy: also out, a file or a folder */
     bool json;
     bool saved, copied, pinned, used_copy_destinations;
@@ -1896,7 +1897,8 @@ static void capture_end(int how)
     bool ok = (!file || result.saved) && (!clip || result.copied) && (!pin || result.pinned);
     int code = how == END_CANCEL || (how == END_LONG && !result.saved && !result.copied && !result.pinned) ? EXIT_CANCELLED
                : ok ? EXIT_OK : EXIT_FAIL;
-    int rw = result.r.right - result.r.left, rh = result.r.bottom - result.r.top;
+    int rw = result.image_w ? result.image_w : result.r.right - result.r.left;
+    int rh = result.image_h ? result.image_h : result.r.bottom - result.r.top;
     WCHAR c = (WCHAR)(L'0' + code);
     /* Even with every UTF-16 unit of the path escaped, the reply fits this
      * buffer. Finish the request with an error if the allocation fails. */
@@ -2002,7 +2004,10 @@ void capture_closing(void)
 
 void capture_image_size(int w, int h)
 {
-    if (K.phase == CAP_LONG_EDIT || (K.phase == CAP_LONG && !image_editing)) {
+    if (K.phase == CAP_OPEN) {
+        K.image_w = w;
+        K.image_h = h;
+    } else if (K.phase == CAP_LONG_EDIT || (K.phase == CAP_LONG && !image_editing)) {
         K.r.right = K.r.left + w;
         K.r.bottom = K.r.top + h;
     }
